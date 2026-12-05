@@ -65,8 +65,21 @@ jobs:
           sdk/build/noqeri emit-c tests/dynamic_world.noqeri build/dynamic.c --unsafe -O3
           lib="$(find sdk/build -name libnoqeri_owned_collections.a -print -quit)"
           test -n "$lib"
-          cc -std=c11 -O3 -I sdk/Include -c build/dynamic.c -o build/dynamic.o
-          c++ build/dynamic.o "$lib" -lm -pthread -o build/dynamic-world
+          cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -I sdk/Include -c build/dynamic.c -o build/dynamic.o
+          c++ -g -fsanitize=address,undefined build/dynamic.o "$lib" -lm -pthread -o build/dynamic-world
           result="$(build/dynamic-world)"
           printf 'hosted assertion code: %s\n' "$result"
           test "$result" = 0
+      - name: Diagnose native lowering failures
+        if: failure()
+        shell: bash
+        run: |
+          if test -f build/dynamic.c; then
+            grep -n -E 'dynamicOpen|denseEnsure|dynamicRegister|dynamicSpawn|nq_value_map_new_copy|nq_value_map_get|nq_value_list_new_copy' build/dynamic.c | head -100 || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-generated-c
+          path: build/dynamic.c
+          if-no-files-found: ignore
