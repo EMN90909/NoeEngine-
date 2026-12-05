@@ -1,0 +1,82 @@
+import "../src/scene/component_codec.noqeri"
+import "../src/scene/archive.noqeri"
+import "../src/scene/scene3d.noqeri"
+import "../src/ecs/registry.noqeri"
+import "../src/ecs/world.noqeri"
+
+// Application-defined typed component: explicit canonical field layout.
+// It is independent of struct padding and registration order.
+record GameStats {
+    health: int
+    speed: float
+}
+function storeStats(out: []u8,used: usize,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<GameStats>,entity: u64): usize {
+    let sample: GameStats
+    let value: GameStats
+    if !dynamicGet(world,key,entity,sample,&value) { return 0 as usize }
+    let raw: [u8; 16]
+    let payload: []u8 = slice(raw,16)
+    if !archivePutI64(payload,0 as usize,value.health as i64) || !archivePutFloat(payload,8 as usize,value.speed) { return 0 as usize }
+    return archiveAddPayload(out,used,ordinal,key.schema,payload)
+}
+function restoreStats(data: []u8,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<GameStats>,entity: u64): bool {
+    let raw: [u8; 16]
+    let payload: []u8 = slice(raw,16)
+    if archiveGetPayload(data,ordinal,key.schema,payload) != 16 as isize { return false }
+    let value: GameStats
+    value.health = archiveGetI64(payload,0 as usize) as int
+    value.speed = archiveGetFloat(payload,8 as usize)
+    return dynamicPut(world,key,entity,value)
+}
+function qualifyComponents(): int {
+    let entities: [EntitySlot; 1]
+    let storage: [Scene3Node; 1]
+    let slots: []EntitySlot = slice(entities,1)
+    let nodes: []Scene3Node = slice(storage,1)
+    ecsInit(slots)
+    scene3Init(nodes)
+    let root: u64 = ecsSpawn(slots)
+    if !scene3Attach(slots,nodes,root) { return 1 }
+    let ids: [u64; 1] = [root]
+    let raw: [u8; 1024]
+    let bytes: []u8 = slice(raw,1024)
+    let used: usize = archiveEncode3(slots,nodes,slice(ids,1),bytes)
+    if used == 0 as usize { return 2 }
+    let source: DynamicWorld
+    let target: DynamicWorld
+    if !dynamicOpen(&source) || !dynamicOpen(&target) { return 3 }
+    let health: ComponentKey<int>
+    let speed: ComponentKey<float>
+    let stats: ComponentKey<GameStats>
+    let sample: GameStats
+    if !dynamicRegister(&source,501 as u64,0,&health) || !dynamicRegister(&source,502 as u64,0.0,&speed) || !dynamicRegister(&source,503 as u64,sample,&stats) { return 4 }
+    let entity: u64 = dynamicSpawn(&source)
+    sample.health = 42
+    sample.speed = 0.123456789012345
+    if !dynamicPut(&source,&health,entity,97) || !dynamicPut(&source,&speed,entity,12.125) || !dynamicPut(&source,&stats,entity,sample) { return 5 }
+    used = archiveStoreInt(bytes,used,1 as usize,&source,&health,entity)
+    if used == 0 as usize { return 6 }
+    used = archiveStoreFloat(bytes,used,1 as usize,&source,&speed,entity)
+    if used == 0 as usize { return 7 }
+    used = storeStats(bytes,used,1 as usize,&source,&stats,entity)
+    if used == 0 as usize || !archiveSave("build/components.nse","build/components.nse.tmp",slice(bytes,used)) { return 8 }
+    let restored: [u8; 1024]
+    let disk: []u8 = slice(restored,1024)
+    if archiveLoad("build/components.nse",disk) != used as isize { return 9 }
+    let targetStats: ComponentKey<GameStats>
+    let targetSpeed: ComponentKey<float>
+    let targetHealth: ComponentKey<int>
+    if !dynamicRegister(&target,503 as u64,sample,&targetStats) || !dynamicRegister(&target,502 as u64,0.0,&targetSpeed) || !dynamicRegister(&target,501 as u64,0,&targetHealth) { return 10 }
+    let next: u64 = dynamicSpawn(&target)
+    let data: []u8 = slice(disk,used)
+    if !archiveRestoreInt(data,1 as usize,&target,&targetHealth,next) || !archiveRestoreFloat(data,1 as usize,&target,&targetSpeed,next) || !restoreStats(data,1 as usize,&target,&targetStats,next) { return 11 }
+    let v: int = 0
+    let f: float = 0.0
+    let recordValue: GameStats
+    if !dynamicGet(&target,&targetHealth,next,0,&v) || v != 97 || !dynamicGet(&target,&targetSpeed,next,0.0,&f) || f != 12.125 { return 12 }
+    if !dynamicGet(&target,&targetStats,next,sample,&recordValue) || recordValue.health != 42 || recordValue.speed != 0.123456789012345 { return 13 }
+    if !dynamicDestroy(&target,next) || dynamicGroupSize(&target,7 as u64) != 0 as isize { return 14 }
+    if !dynamicClose(&source) || !dynamicClose(&target) { return 15 }
+    return 0
+}
+print(qualifyComponents())

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [swarm_native, archive_native]
+        fixture: [swarm_native, archive_native, archive_components]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
       - name: Build pinned integration SDK
         run: |
           cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build sdk/build --target noqeri noqeri_compute_runtime --parallel 2
+          cmake --build sdk/build --target noqeri noqeri_compute_runtime noqeri_owned_collections --parallel 2
       - name: Compile and run native tests
         shell: bash
         env:
@@ -34,10 +34,12 @@ jobs:
           sdk/build/noqeri check "tests/$FIXTURE.noqeri" --unsafe
           lib="$(find sdk/build -name libnoqeri_compute_runtime.a -print -quit)"
           test -n "$lib"
+          collections="$(find sdk/build -name libnoqeri_owned_collections.a -print -quit)"
+          test -n "$collections"
           for opt in O0 O3; do
             sdk/build/noqeri emit-c "tests/$FIXTURE.noqeri" "build/$FIXTURE-$opt.c" --unsafe "-$opt"
             cc -std=c11 "-$opt" -I sdk/Include -c "build/$FIXTURE-$opt.c" -o "build/$FIXTURE-$opt.o"
-            c++ "build/$FIXTURE-$opt.o" "$lib" -lm -pthread -o "build/$FIXTURE-$opt"
+            c++ "build/$FIXTURE-$opt.o" "$lib" "$collections" -lm -pthread -o "build/$FIXTURE-$opt"
             result="$("build/$FIXTURE-$opt")"
             printf 'native %s assertion code: %s\n' "$opt" "$result"
             test "$result" = 0

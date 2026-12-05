@@ -1,0 +1,57 @@
+module noeengine.scene.component_codec
+import "archive.noqeri"
+import "../ecs/registry.noqeri"
+
+// The caller supplies the archive ordinal and its corresponding live dynamic
+// entity. Schema identity, not registration order, is written to disk.
+export function archiveStoreInt(out: []u8,used: usize,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<int>,entity: u64): usize {
+    if key == null { return 0 as usize }
+    let value: int = 0
+    if !dynamicGet(world,key,entity,0,&value) { return 0 as usize }
+    let bytes: [u8; 8]
+    let payload: []u8 = slice(bytes,8)
+    if !archivePutI64(payload,0 as usize,value as i64) { return 0 as usize }
+    return archiveAddPayload(out,used,ordinal,key.schema,payload)
+}
+export function archiveRestoreInt(data: []u8,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<int>,entity: u64): bool {
+    if key == null { return false }
+    let bytes: [u8; 8]
+    let payload: []u8 = slice(bytes,8)
+    if archiveGetPayload(data,ordinal,key.schema,payload) != 8 as isize { return false }
+    let value: int = archiveGetI64(payload,0 as usize) as int
+    return dynamicPut(world,key,entity,value)
+}
+export function archiveStoreU64(out: []u8,used: usize,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<u64>,entity: u64): usize {
+    if key == null { return 0 as usize }
+    let value: u64 = 0 as u64
+    if !dynamicGet(world,key,entity,0 as u64,&value) { return 0 as usize }
+    let bytes: [u8; 8]
+    let payload: []u8 = slice(bytes,8)
+    if !archivePutU64(payload,0 as usize,value) { return 0 as usize }
+    return archiveAddPayload(out,used,ordinal,key.schema,payload)
+}
+export function archiveRestoreU64(data: []u8,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<u64>,entity: u64): bool {
+    if key == null { return false }
+    let bytes: [u8; 8]
+    let payload: []u8 = slice(bytes,8)
+    if archiveGetPayload(data,ordinal,key.schema,payload) != 8 as isize { return false }
+    let value: u64 = archiveGetU64(payload,0 as usize)
+    return dynamicPut(world,key,entity,value)
+}
+export function archiveStoreFloat(out: []u8,used: usize,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<float>,entity: u64): usize {
+    if key == null { return 0 as usize }
+    let value: float = 0.0
+    if !dynamicGet(world,key,entity,0.0,&value) { return 0 as usize }
+    let bytes: [u8; 8]
+    let payload: []u8 = slice(bytes,8)
+    if !archivePutFloat(payload,0 as usize,value) { return 0 as usize }
+    return archiveAddPayload(out,used,ordinal,key.schema,payload)
+}
+export function archiveRestoreFloat(data: []u8,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<float>,entity: u64): bool {
+    if key == null { return false }
+    let bytes: [u8; 8]
+    let payload: []u8 = slice(bytes,8)
+    if archiveGetPayload(data,ordinal,key.schema,payload) != 8 as isize { return false }
+    let value: float = archiveGetFloat(payload,0 as usize)
+    return dynamicPut(world,key,entity,value)
+}

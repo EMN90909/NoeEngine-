@@ -15,3 +15,5 @@ archiveEncode3 takes parent-first 3D ECS IDs. archiveAddPayload adds a custom co
 Limits: caller-owned buffers, 100000 nodes/payloads, 65536 bytes per component payload. Validation rejects malformed lengths, forward/cyclic parent indices and duplicate schemas. Duplicate detection is quadratic. Save uses caller-supplied unique same-directory staging path, exclusive create and rename; not crash-durable. Load refuses oversized files. No automatic component schema migrations or arbitrary asset imports.
 
 Native test fixtures are qualification gates, not a claim of success until CI passes.
+
+Typed component integration: component_codec.noqeri provides canonical int/u64/float store/restore APIs against registered DynamicWorld components. The archive_components test defines a custom GameStats record codec and restores it into a separately registered world with a different registration order. Arbitrary record schemas still supply their own field codec and entity-reference policy; this avoids ABI padding/pointer serialization.
