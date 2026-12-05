@@ -1,0 +1,33 @@
+name: ECS and scene qualification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 727bfd60dfe76005fea15eb56732a37e26654ab8
+          path: sdk
+          persist-credentials: false
+      - name: Build pinned Noqeri compiler
+        run: |
+          cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build sdk/build --target noqeri --parallel 2
+      - name: Check and run ECS regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          sdk/build/noqeri check tests/ecs_scene.noqeri
+          test "$(sdk/build/noqeri run tests/ecs_scene.noqeri)" = 0
+          for opt in O0 O3; do
+            sdk/build/noqeri build-exe tests/ecs_scene.noqeri "build/ecs-scene-$opt" --backend=c "-$opt"
+            test "$("build/ecs-scene-$opt")" = 0
+          done
