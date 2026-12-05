@@ -1,0 +1,15 @@
+import "../src/render/vulkan_instance.noqeri"
+function verifyInstances(): int {
+    let r: VulkanInstances
+    if !renderInstanceOpen(&r,64 as usize,32 as usize,3 as usize,2 as usize,"build/instance_vertex.spv","build/red_fragment.spv") { return 1 }
+    let vertices: [float; 12]=[-0.2,-0.4,0.5,1.0,0.2,-0.4,0.5,1.0,0.0,0.4,0.5,1.0]
+    let offsets: [float; 8]=[-0.5,0.0,0.0,0.0,0.5,0.0,0.0,0.0]
+    let output: [u32; 2049]
+    output[2048]=123 as u32
+    let pixels: []u32=slice(output,2049)
+    if !renderInstanceDraw(&r,slice(vertices,12),3 as usize,slice(offsets,8),2 as usize,pixels) { renderInstanceClose(&r) return 2 }
+    if pixels[16*64+16]!=4294901760 as u32 || pixels[16*64+48]!=4294901760 as u32 || pixels[16*64+32]!=4278190080 as u32 || pixels[2048]!=123 as u32 { renderInstanceClose(&r) return 3 }
+    if !renderInstanceClose(&r) { return 4 }
+    return 0
+}
+print(verifyInstances())

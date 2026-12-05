@@ -1,0 +1,32 @@
+module noeengine.render.vulkan_instance
+import "vulkan.noqeri"
+import "surface.noqeri"
+extern function nq_vk_instance_open(w: usize,h: usize,cap: usize,ic: usize,vs: string,fs: string): isize
+extern function nq_vk_instance_draw(handle: isize,clip: *float,count: usize,offsets: *float,instances: usize,pixels: *u32,capacity: usize): isize
+record VulkanInstances {
+    handle: isize
+    width: usize
+    height: usize
+    vertices: usize
+    instances: usize
+}
+export function renderInstanceOpen(r: *VulkanInstances,w: usize,h: usize,vc: usize,ic: usize,vs: string,fs: string): bool {
+    if r==null || r.handle!=0 as isize || w==0 as usize || h==0 as usize || w>4096 as usize || h>4096 as usize || vc<3 as usize || vc>1000000 as usize || ic==0 as usize || ic>1000000 as usize { return false }
+    let hnd: isize=-1 as isize
+    unsafe { hnd=nq_vk_instance_open(w,h,vc,ic,vs,fs) }
+    if hnd<=0 as isize { return false }
+    r.handle=hnd r.width=w r.height=h r.vertices=vc r.instances=ic
+    return true
+}
+export function renderInstanceDraw(r: *VulkanInstances,clip: []float,count: usize,offsets: []float,instances: usize,pixels: []u32): bool {
+    if r==null || r.handle<=0 as isize || count==0 as usize || count%3 as usize!=0 as usize || count>r.vertices || count>len(clip)/4 as usize || instances==0 as usize || instances>r.instances || instances>len(offsets)/4 as usize || !renderSurfaceValid(r.width,r.height,len(pixels)) { return false }
+    unsafe { return nq_vk_instance_draw(r.handle,&clip[0],count,&offsets[0],instances,&pixels[0],len(pixels))==0 as isize }
+}
+export function renderInstanceClose(r: *VulkanInstances): bool {
+    if r==null || r.handle<=0 as isize { return false }
+    let status: isize=-1 as isize
+    unsafe { status=nq_vk_close(r.handle) }
+    if status!=0 as isize { return false }
+    r.handle=0 as isize
+    return true
+}

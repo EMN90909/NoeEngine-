@@ -1,0 +1,4 @@
+module noeengine.shaders.instance_vertex
+export function shade(value: vec4,offset: vec4): vec4 {
+    return vec4(value.x+offset.x*value.w,value.y+offset.y*value.w,value.z+offset.z*value.w,value.w)
+}
