@@ -98,7 +98,7 @@ export function ecsRemove(slots: []EntitySlot, id: u64, mask: u64): bool {
     if (mask & 1 as u64) != 0 as u64 { return false }
     let i: usize = ecsIndex(slots, id)
     if i == len(slots) { return false }
-    slots[i].mask = slots[i].mask & ~mask
+    slots[i].mask = slots[i].mask - (slots[i].mask & mask)
     if (mask & 2 as u64) != 0 as u64 { slots[i].vx = 0.0 slots[i].vy = 0.0 }
     if (mask & 4 as u64) != 0 as u64 { slots[i].sprite = 0 as u32 }
     return true

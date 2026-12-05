@@ -21,7 +21,7 @@ export function prefabEncode(slots: []EntitySlot,ids: []u64,words: []i64): bool 
     let i: usize = 0 as usize
     while i < n {
         let s: usize = ecsIndex(slots,ids[i])
-        if s == len(slots) || (slots[s].mask & ~7 as u64) != 0 as u64 { return false }
+        if s == len(slots) || slots[s].mask >= 8 as u64 { return false }
         let parent: u64 = slots[s].parent
         let found: bool = parent == 0 as u64
         let j: usize = 0 as usize

@@ -14,7 +14,8 @@ record ComponentPool<T> {
 export function componentOpen<T: Copy>(sample: T,tag: u64,out: *ComponentPool<T>): bool {
     if out == null || tag < 8 as u64 || (tag & (tag-1 as u64)) != 0 as u64 { return false }
     let key: u64 = 0 as u64
-    let handle: isize = nq_value_map_new_copy(sizeOf(key),alignOf(key),sizeOf(sample),alignOf(sample))
+    let handle: isize = -1 as isize
+    unsafe { handle = nq_value_map_new_copy(sizeOf(key),alignOf(key),sizeOf(sample),alignOf(sample)) }
     if handle <= 0 as isize { return false }
     out.handle = handle
     out.tag = tag
@@ -45,10 +46,12 @@ export function componentRemove<T>(pool: *ComponentPool<T>,slots: []EntitySlot,i
 // Clear this pool's tag from live entities only after successful close.
 export function componentClose<T>(pool: *ComponentPool<T>,slots: []EntitySlot): bool {
     if pool == null || pool.handle <= 0 as isize { return false }
-    if nq_value_map_close(pool.handle) < 0 as isize { return false }
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_map_close(pool.handle) }
+    if status < 0 as isize { return false }
     let i: usize = 0 as usize
     while i < len(slots) {
-        if slots[i].alive { slots[i].mask = slots[i].mask & ~pool.tag }
+        if slots[i].alive { slots[i].mask = slots[i].mask - (slots[i].mask & pool.tag) }
         i = i+1 as usize
     }
     pool.handle = 0 as isize
