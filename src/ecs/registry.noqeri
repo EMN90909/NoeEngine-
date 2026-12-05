@@ -17,6 +17,7 @@ extern function nq_value_list_size(handle: isize): isize
 extern function nq_value_list_close(handle: isize): isize
 
 record RegisteredComponent {
+    blob: bool
     width: usize
     alignment: usize
     schema: u64
@@ -282,6 +283,7 @@ export function dynamicRegister<T: Copy>(world: *DynamicWorld,schema: u64,sample
         i = i+1 as usize
     }
     let c: RegisteredComponent
+    c.blob = false
     c.width = sizeOf(sample)
     c.alignment = alignOf(sample)
     c.schema = schema
@@ -298,7 +300,7 @@ function dynamicKeyValid<T>(world: *DynamicWorld,key: *ComponentKey<T>,sample: T
     if world == null || key == null || world.failed || world.entities <= 0 as isize || key.world != world.entities || key.index >= world.count { return false }
     let c: RegisteredComponent
     if !denseComponent(world,key.index,&c) { return false }
-    return c.schema == key.schema && c.width == sizeOf(sample) && c.alignment == alignOf(sample)
+    return !c.blob && c.schema == key.schema && c.width == sizeOf(sample) && c.alignment == alignOf(sample)
 }
 // SDK has no list-set ABI. Replace an existing column transactionally by
 // constructing a new contiguous column; this is O(rows), not a fast update.
@@ -434,4 +436,71 @@ export function dynamicClose(world: *DynamicWorld): bool {
     world.count = 0 as usize
     world.live = 0 as usize
     return ok && status == 0 as isize
+}
+
+record BlobComponentKey {
+    world: isize
+    index: usize
+    schema: u64
+    width: usize
+}
+// Canonical byte-backed components: one dense column per schema. No implicit
+// struct memory copying, raw pointer ownership or platform-dependent padding.
+export function dynamicRegisterBlob(world: *DynamicWorld,schema: u64,width: usize,out: *BlobComponentKey): bool {
+    if world == null || out == null || world.failed || world.entities <= 0 as isize || schema == 0 as u64 || world.count >= 64 as usize || width == 0 as usize || width > 65536 as usize { return false }
+    let i: usize = 0 as usize
+    while i < world.count {
+        let existing: RegisteredComponent
+        if !denseComponent(world,i,&existing) || existing.schema == schema { return false }
+        i = i+1 as usize
+    }
+    let c: RegisteredComponent
+    c.blob = true
+    c.width = width
+    c.alignment = 1 as usize
+    c.schema = schema
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_list_append(world.components,(&c) as *u8) }
+    if status != 0 as isize { return false }
+    out.world = world.entities
+    out.index = i
+    out.schema = schema
+    out.width = width
+    world.count = i+1 as usize
+    return true
+}
+function blobKeyValid(world: *DynamicWorld,key: *BlobComponentKey,width: usize): bool {
+    if world == null || key == null || world.failed || world.entities <= 0 as isize || key.world != world.entities || key.index >= world.count || key.width != width { return false }
+    let c: RegisteredComponent
+    if !denseComponent(world,key.index,&c) { return false }
+    return c.blob && c.schema == key.schema && c.width == width
+}
+export function dynamicPutBlob(world: *DynamicWorld,key: *BlobComponentKey,id: u64,value: []u8): bool {
+    if !blobKeyValid(world,key,len(value)) { return false }
+    let mask: u64 = 0 as u64
+    if !registryMaskGet(world,id,&mask) { return false }
+    if !registryHas(mask,key.index) {
+        return denseMigrate(world,id,mask,mask+registryBit(key.index),key.index,&value[0])
+    }
+    let g: DenseGroup
+    if denseRead(world,mask,&g) != 0 as isize { return false }
+    let row: isize = denseRow(&g,id)
+    if row < 0 as isize { world.failed = true return false }
+    return denseReplace(world,mask,&g,key.index,row,&value[0])
+}
+export function dynamicGetBlob(world: *DynamicWorld,key: *BlobComponentKey,id: u64,out: []u8): bool {
+    if !blobKeyValid(world,key,len(out)) { return false }
+    let mask: u64 = 0 as u64
+    if !registryMaskGet(world,id,&mask) || !registryHas(mask,key.index) { return false }
+    let g: DenseGroup
+    if denseRead(world,mask,&g) != 0 as isize { return false }
+    let row: isize = denseRow(&g,id)
+    if row < 0 as isize { world.failed = true return false }
+    unsafe { return nq_value_list_get(denseColumn(&g,key.index),row,&out[0]) == 0 as isize }
+}
+export function dynamicRemoveBlob(world: *DynamicWorld,key: *BlobComponentKey,id: u64): bool {
+    if key == null || !blobKeyValid(world,key,key.width) { return false }
+    let mask: u64 = 0 as u64
+    if !registryMaskGet(world,id,&mask) || !registryHas(mask,key.index) { return false }
+    return denseMigrate(world,id,mask,mask-registryBit(key.index),64 as usize,null)
 }

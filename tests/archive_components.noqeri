@@ -10,23 +10,15 @@ record GameStats {
     health: int
     speed: float
 }
-function storeStats(out: []u8,used: usize,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<GameStats>,entity: u64): usize {
-    let sample: GameStats
-    let value: GameStats
-    if !dynamicGet(world,key,entity,sample,&value) { return 0 as usize }
-    let raw: [u8; 16]
-    let payload: []u8 = slice(raw,16)
-    if !archivePutI64(payload,0 as usize,value.health as i64) || !archivePutFloat(payload,8 as usize,value.speed) { return 0 as usize }
-    return archiveAddPayload(out,used,ordinal,key.schema,payload)
+function encodeStats(value: *GameStats,payload: []u8): bool {
+    if len(payload) != 16 as usize { return false }
+    return archivePutI64(payload,0 as usize,value.health as i64) && archivePutFloat(payload,8 as usize,value.speed)
 }
-function restoreStats(data: []u8,ordinal: usize,world: *DynamicWorld,key: *ComponentKey<GameStats>,entity: u64): bool {
-    let raw: [u8; 16]
-    let payload: []u8 = slice(raw,16)
-    if archiveGetPayload(data,ordinal,key.schema,payload) != 16 as isize { return false }
-    let value: GameStats
-    value.health = archiveGetI64(payload,0 as usize) as int
-    value.speed = archiveGetFloat(payload,8 as usize)
-    return dynamicPut(world,key,entity,value)
+function decodeStats(payload: []u8,out: *GameStats): bool {
+    if len(payload) != 16 as usize { return false }
+    out.health = archiveGetI64(payload,0 as usize) as int
+    out.speed = archiveGetFloat(payload,8 as usize)
+    return true
 }
 function qualifyComponents(): int {
     let entities: [EntitySlot; 1]
@@ -47,34 +39,37 @@ function qualifyComponents(): int {
     if !dynamicOpen(&source) || !dynamicOpen(&target) { return 3 }
     let health: ComponentKey<int>
     let speed: ComponentKey<float>
-    let stats: ComponentKey<GameStats>
+    let stats: BlobComponentKey
     let sample: GameStats
-    if !dynamicRegister(&source,501 as u64,0,&health) || !dynamicRegister(&source,502 as u64,0.0,&speed) || !dynamicRegister(&source,503 as u64,sample,&stats) { return 4 }
+    if !dynamicRegister(&source,501 as u64,0,&health) || !dynamicRegister(&source,502 as u64,0.0,&speed) || !dynamicRegisterBlob(&source,503 as u64,16 as usize,&stats) { return 4 }
     let entity: u64 = dynamicSpawn(&source)
     sample.health = 42
     sample.speed = 0.123456789012345
-    if !dynamicPut(&source,&health,entity,97) || !dynamicPut(&source,&speed,entity,12.125) || !dynamicPut(&source,&stats,entity,sample) { return 5 }
+    let custom: [u8; 16]
+    let payload: []u8 = slice(custom,16)
+    if !encodeStats(&sample,payload) { return 16 }
+    if !dynamicPut(&source,&health,entity,97) || !dynamicPut(&source,&speed,entity,12.125) || !dynamicPutBlob(&source,&stats,entity,payload) { return 5 }
     used = archiveStoreInt(bytes,used,1 as usize,&source,&health,entity)
     if used == 0 as usize { return 6 }
     used = archiveStoreFloat(bytes,used,1 as usize,&source,&speed,entity)
     if used == 0 as usize { return 7 }
-    used = storeStats(bytes,used,1 as usize,&source,&stats,entity)
+    used = archiveStoreBlob(bytes,used,1 as usize,&source,&stats,entity,payload)
     if used == 0 as usize || !archiveSave("build/components.nse","build/components.nse.tmp",slice(bytes,used)) { return 8 }
     let restored: [u8; 1024]
     let disk: []u8 = slice(restored,1024)
     if archiveLoad("build/components.nse",disk) != used as isize { return 9 }
-    let targetStats: ComponentKey<GameStats>
+    let targetStats: BlobComponentKey
     let targetSpeed: ComponentKey<float>
     let targetHealth: ComponentKey<int>
-    if !dynamicRegister(&target,503 as u64,sample,&targetStats) || !dynamicRegister(&target,502 as u64,0.0,&targetSpeed) || !dynamicRegister(&target,501 as u64,0,&targetHealth) { return 10 }
+    if !dynamicRegisterBlob(&target,503 as u64,16 as usize,&targetStats) || !dynamicRegister(&target,502 as u64,0.0,&targetSpeed) || !dynamicRegister(&target,501 as u64,0,&targetHealth) { return 10 }
     let next: u64 = dynamicSpawn(&target)
     let data: []u8 = slice(disk,used)
-    if !archiveRestoreInt(data,1 as usize,&target,&targetHealth,next) || !archiveRestoreFloat(data,1 as usize,&target,&targetSpeed,next) || !restoreStats(data,1 as usize,&target,&targetStats,next) { return 11 }
+    if !archiveRestoreInt(data,1 as usize,&target,&targetHealth,next) || !archiveRestoreFloat(data,1 as usize,&target,&targetSpeed,next) || !archiveRestoreBlob(data,1 as usize,&target,&targetStats,next,payload) { return 11 }
     let v: int = 0
     let f: float = 0.0
     let recordValue: GameStats
     if !dynamicGet(&target,&targetHealth,next,0,&v) || v != 97 || !dynamicGet(&target,&targetSpeed,next,0.0,&f) || f != 12.125 { return 12 }
-    if !dynamicGet(&target,&targetStats,next,sample,&recordValue) || recordValue.health != 42 || recordValue.speed != 0.123456789012345 { return 13 }
+    if !dynamicGetBlob(&target,&targetStats,next,payload) || !decodeStats(payload,&recordValue) || recordValue.health != 42 || recordValue.speed != 0.123456789012345 { return 13 }
     if !dynamicDestroy(&target,next) || dynamicGroupSize(&target,7 as u64) != 0 as isize { return 14 }
     if !dynamicClose(&source) || !dynamicClose(&target) { return 15 }
     return 0

@@ -55,3 +55,13 @@ export function archiveRestoreFloat(data: []u8,ordinal: usize,world: *DynamicWor
     let value: float = archiveGetFloat(payload,0 as usize)
     return dynamicPut(world,key,entity,value)
 }
+
+export function archiveStoreBlob(out: []u8,used: usize,ordinal: usize,world: *DynamicWorld,key: *BlobComponentKey,entity: u64,scratch: []u8): usize {
+    if key == null || len(scratch) != key.width || !dynamicGetBlob(world,key,entity,scratch) { return 0 as usize }
+    return archiveAddPayload(out,used,ordinal,key.schema,scratch)
+}
+export function archiveRestoreBlob(data: []u8,ordinal: usize,world: *DynamicWorld,key: *BlobComponentKey,entity: u64,scratch: []u8): bool {
+    if key == null || len(scratch) != key.width { return false }
+    if archiveGetPayload(data,ordinal,key.schema,scratch) != len(scratch) as isize { return false }
+    return dynamicPutBlob(world,key,entity,scratch)
+}
