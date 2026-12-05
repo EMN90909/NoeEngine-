@@ -1,0 +1,46 @@
+module noeengine.tests.ecs_scene
+import "../src/scene/hierarchy.noqeri"
+import "../src/ecs/world.noqeri"
+
+function qualify(): int {
+    let storage: [EntitySlot; 4]
+    let slots: []EntitySlot = slice(storage, 4)
+    ecsInit(slots)
+    let root: u64 = ecsSpawn(slots)
+    let child: u64 = ecsSpawn(slots)
+    let leaf: u64 = ecsSpawn(slots)
+    let spare: u64 = ecsSpawn(slots)
+    if root == 0 as u64 || child == root || leaf == child || spare == 0 as u64 { return 1 }
+    if ecsSpawn(slots) != 0 as u64 || ecsCount(slots) != 4 as usize { return 2 }
+    if !ecsVelocity(slots, child, 4.0, 8.0) || !ecsSprite(slots, child, 255 as u32) { return 3 }
+    if !ecsTagsAdd(slots, child, 8 as u64) || ecsTagsAdd(slots, child, 1 as u64) { return 4 }
+    if !ecsHas(slots, child, 15 as u64) || ecsHas(slots, root, 2 as u64) { return 5 }
+    if ecsQueryNext(slots, 0 as usize, 6 as u64, 0 as u64) != ecsIndex(slots, child) { return 6 }
+    if ecsQueryNext(slots, 0 as usize, 2 as u64, 4 as u64) != len(slots) { return 7 }
+    if !sceneLocal(slots, root, 0.0, 2.0, -2.0, 0.0, 10.0, 20.0) { return 8 }
+    if !sceneLocal(slots, child, 1.0, 0.0, 0.0, 1.0, 3.0, 4.0) { return 9 }
+    if !sceneLocal(slots, leaf, 1.0, 0.0, 0.0, 1.0, 1.0, 2.0) { return 10 }
+    if !sceneReparent(slots, child, root) || !sceneReparent(slots, leaf, child) { return 11 }
+    if sceneReparent(slots, root, leaf) || sceneReparent(slots, child, child) { return 12 }
+    if sceneParent(slots, root) != 0 as u64 || sceneParent(slots, child) != root { return 13 }
+    if sceneChildNext(slots, root, 0 as usize) != ecsIndex(slots, child) { return 14 }
+    let world: SceneTransform
+    if !sceneWorld(slots, leaf, &world) { return 15 }
+    if world.x != -2.0 || world.y != 28.0 || world.b != 2.0 || world.c != -2.0 { return 16 }
+    if !ecsIntegrate(slots, 0.25) || ecsIntegrate(slots, -1.0) { return 17 }
+    if !sceneWorld(slots, leaf, &world) || world.x != -6.0 || world.y != 30.0 { return 18 }
+    if !ecsRemove(slots, child, 6 as u64) || ecsHas(slots, child, 2 as u64) || ecsRemove(slots, child, 1 as u64) { return 19 }
+    if !ecsDestroy(slots, root) || ecsAlive(slots, root) || sceneParent(slots, child) != 0 as u64 { return 20 }
+    let replacement: u64 = ecsSpawn(slots)
+    if replacement == root || ecsIndex(slots, replacement) != 0 as usize || ecsAlive(slots, root) { return 21 }
+    if sceneReparent(slots, child, root) || ecsDestroy(slots, root) { return 22 }
+    if !sceneWorld(slots, leaf, &world) || world.x != 5.0 || world.y != 8.0 { return 23 }
+    if !sceneReparent(slots, leaf, 0 as u64) || !sceneWorld(slots, leaf, &world) || world.x != 1.0 { return 24 }
+    if !ecsDestroy(slots, child) || ecsCount(slots) != 3 as usize { return 25 }
+    // Defensively reject corrupted chains without writing the output.
+    slots[ecsIndex(slots, leaf)].parent = leaf
+    world.x = 123.0
+    if sceneWorld(slots, leaf, &world) || world.x != 123.0 { return 26 }
+    return 0
+}
+print(qualify())

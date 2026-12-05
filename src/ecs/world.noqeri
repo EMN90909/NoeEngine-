@@ -1,0 +1,151 @@
+module noeengine.ecs.world
+
+// One caller-owned slice is one world. Do not resize or copy live storage.
+// Handle = generation * 2^32 + one-based slot. Zero is invalid/root.
+// Bits: 1 transform (mandatory), 2 velocity, 4 sprite; higher bits are tags.
+record EntitySlot {
+    generation: u64
+    alive: bool
+    mask: u64
+    parent: u64
+    a: float
+    b: float
+    c: float
+    d: float
+    x: float
+    y: float
+    vx: float
+    vy: float
+    sprite: u32
+}
+export function ecsInit(slots: []EntitySlot): void {
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        slots[i].generation = 0 as u64
+        slots[i].alive = false
+        slots[i].mask = 0 as u64
+        slots[i].parent = 0 as u64
+        i = i + 1 as usize
+    }
+}
+export function ecsIndex(slots: []EntitySlot, id: u64): usize {
+    let low: u64 = id % 4294967296 as u64
+    let gen: u64 = id / 4294967296 as u64
+    if low == 0 as u64 || gen == 0 as u64 || low > len(slots) as u64 { return len(slots) }
+    let i: usize = (low - 1 as u64) as usize
+    if !slots[i].alive || slots[i].generation != gen { return len(slots) }
+    return i
+}
+export function ecsAlive(slots: []EntitySlot, id: u64): bool {
+    return ecsIndex(slots, id) < len(slots)
+}
+export function ecsIdAt(slots: []EntitySlot, i: usize): u64 {
+    if i >= len(slots) { return 0 as u64 }
+    if !slots[i].alive || i >= 4294967295 as usize { return 0 as u64 }
+    return slots[i].generation * 4294967296 as u64 + i as u64 + 1 as u64
+}
+export function ecsSpawn(slots: []EntitySlot): u64 {
+    let i: usize = 0 as usize
+    while i < len(slots) && i < 4294967295 as usize {
+        // Retire exhausted slots rather than wrap and revive stale handles.
+        if !slots[i].alive && slots[i].generation < 4294967295 as u64 {
+            slots[i].generation = slots[i].generation + 1 as u64
+            slots[i].alive = true
+            slots[i].mask = 1 as u64
+            slots[i].parent = 0 as u64
+            slots[i].a = 1.0
+            slots[i].b = 0.0
+            slots[i].c = 0.0
+            slots[i].d = 1.0
+            slots[i].x = 0.0
+            slots[i].y = 0.0
+            slots[i].vx = 0.0
+            slots[i].vy = 0.0
+            slots[i].sprite = 0 as u32
+            return slots[i].generation * 4294967296 as u64 + i as u64 + 1 as u64
+        }
+        i = i + 1 as usize
+    }
+    return 0 as u64
+}
+export function ecsDestroy(slots: []EntitySlot, id: u64): bool {
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    let j: usize = 0 as usize
+    while j < len(slots) {
+        if slots[j].alive && slots[j].parent == id { slots[j].parent = 0 as u64 }
+        j = j + 1 as usize
+    }
+    slots[i].alive = false
+    slots[i].mask = 0 as u64
+    slots[i].parent = 0 as u64
+    return true
+}
+export function ecsHas(slots: []EntitySlot, id: u64, required: u64): bool {
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    return (slots[i].mask & required) == required
+}
+// Custom tags are bits 3..63. Built-in data is written through typed setters.
+export function ecsTagsAdd(slots: []EntitySlot, id: u64, tags: u64): bool {
+    if (tags & 7 as u64) != 0 as u64 { return false }
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    slots[i].mask = slots[i].mask | tags
+    return true
+}
+export function ecsRemove(slots: []EntitySlot, id: u64, mask: u64): bool {
+    if (mask & 1 as u64) != 0 as u64 { return false }
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    slots[i].mask = slots[i].mask & ~mask
+    if (mask & 2 as u64) != 0 as u64 { slots[i].vx = 0.0 slots[i].vy = 0.0 }
+    if (mask & 4 as u64) != 0 as u64 { slots[i].sprite = 0 as u32 }
+    return true
+}
+export function ecsVelocity(slots: []EntitySlot, id: u64, vx: float, vy: float): bool {
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    slots[i].vx = vx
+    slots[i].vy = vy
+    slots[i].mask = slots[i].mask | 2 as u64
+    return true
+}
+export function ecsSprite(slots: []EntitySlot, id: u64, color: u32): bool {
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    slots[i].sprite = color
+    slots[i].mask = slots[i].mask | 4 as u64
+    return true
+}
+// Return matching slot or len(slots). Resume at previous result + 1.
+// Structural mutation during iteration is not supported.
+export function ecsQueryNext(slots: []EntitySlot, start: usize, required: u64, excluded: u64): usize {
+    let i: usize = start
+    while i < len(slots) {
+        if slots[i].alive && (slots[i].mask & required) == required && (slots[i].mask & excluded) == 0 as u64 { return i }
+        i = i + 1 as usize
+    }
+    return len(slots)
+}
+export function ecsCount(slots: []EntitySlot): usize {
+    let n: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        if slots[i].alive { n = n + 1 as usize }
+        i = i + 1 as usize
+    }
+    return n
+}
+export function ecsIntegrate(slots: []EntitySlot, dt: float): bool {
+    if !(dt >= 0.0 && dt <= 0.25) { return false }
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        if slots[i].alive && (slots[i].mask & 3 as u64) == 3 as u64 {
+            slots[i].x = slots[i].x + slots[i].vx * dt
+            slots[i].y = slots[i].y + slots[i].vy * dt
+        }
+        i = i + 1 as usize
+    }
+    return true
+}

@@ -1,0 +1,94 @@
+module noeengine.scene.hierarchy
+import "../ecs/world.noqeri"
+
+// Column-vector affine matrix [a c x; b d y; 0 0 1].
+// Local transforms allow translation, scale, rotation and shear.
+// World = parent world * local. No recursion or dirty cache.
+record SceneTransform {
+    a: float
+    b: float
+    c: float
+    d: float
+    x: float
+    y: float
+}
+export function sceneLocal(slots: []EntitySlot, id: u64, a: float, b: float, c: float, d: float, x: float, y: float): bool {
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return false }
+    slots[i].a = a
+    slots[i].b = b
+    slots[i].c = c
+    slots[i].d = d
+    slots[i].x = x
+    slots[i].y = y
+    return true
+}
+export function sceneParent(slots: []EntitySlot, id: u64): u64 {
+    let i: usize = ecsIndex(slots, id)
+    if i == len(slots) { return 0 as u64 }
+    return slots[i].parent
+}
+// Preserve local transform; root is parent zero. Check all ancestors before write.
+export function sceneReparent(slots: []EntitySlot, child: u64, parent: u64): bool {
+    let ci: usize = ecsIndex(slots, child)
+    if ci == len(slots) || child == parent { return false }
+    let cursor: u64 = parent
+    let depth: usize = 0 as usize
+    while cursor != 0 as u64 {
+        if cursor == child || depth >= len(slots) { return false }
+        let pi: usize = ecsIndex(slots, cursor)
+        if pi == len(slots) { return false }
+        cursor = slots[pi].parent
+        depth = depth + 1 as usize
+    }
+    slots[ci].parent = parent
+    return true
+}
+// Enumerate direct children or roots in slot order, returning len on exhaustion.
+export function sceneChildNext(slots: []EntitySlot, parent: u64, start: usize): usize {
+    if parent != 0 as u64 && !ecsAlive(slots, parent) { return len(slots) }
+    let i: usize = start
+    while i < len(slots) {
+        if slots[i].alive && slots[i].parent == parent { return i }
+        i = i + 1 as usize
+    }
+    return len(slots)
+}
+// Output remains unchanged on invalid handle, corrupted chain or cycle.
+export function sceneWorld(slots: []EntitySlot, id: u64, out: *SceneTransform): bool {
+    if out == null || id == 0 as u64 { return false }
+    let a: float = 1.0
+    let b: float = 0.0
+    let c: float = 0.0
+    let d: float = 1.0
+    let x: float = 0.0
+    let y: float = 0.0
+    let depth: usize = 0 as usize
+    let cursor: u64 = id
+    while cursor != 0 as u64 {
+        if depth >= len(slots) { return false }
+        let i: usize = ecsIndex(slots, cursor)
+        if i == len(slots) { return false }
+        let na: float = slots[i].a * a + slots[i].c * b
+        let nb: float = slots[i].b * a + slots[i].d * b
+        let nc: float = slots[i].a * c + slots[i].c * d
+        let nd: float = slots[i].b * c + slots[i].d * d
+        let nx: float = slots[i].a * x + slots[i].c * y + slots[i].x
+        let ny: float = slots[i].b * x + slots[i].d * y + slots[i].y
+        a = na
+        b = nb
+        c = nc
+        d = nd
+        x = nx
+        y = ny
+        cursor = slots[i].parent
+        depth = depth + 1 as usize
+    }
+    out.a = a
+    out.b = b
+    out.c = c
+    out.d = d
+    out.x = x
+    out.y = y
+    return true
+}
