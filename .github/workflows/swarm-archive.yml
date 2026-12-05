@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [swarm_native, archive_native, archive_components]
+        fixture: [swarm_native, archive_native, archive_components, nested_prefab_native]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

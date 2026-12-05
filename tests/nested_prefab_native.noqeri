@@ -1,0 +1,63 @@
+import "../src/scene/nested_prefab.noqeri"
+import "../src/scene/archive.noqeri"
+import "../src/scene/scene3d.noqeri"
+import "../src/ecs/world.noqeri"
+import "../src/math/affine3d.noqeri"
+function qualifyNested(): int {
+    let entities: [EntitySlot; 8]
+    let storage: [Scene3Node; 8]
+    let slots: []EntitySlot = slice(entities,8)
+    let nodes: []Scene3Node = slice(storage,8)
+    ecsInit(slots)
+    scene3Init(nodes)
+    let a: u64 = ecsSpawn(slots)
+    let b: u64 = ecsSpawn(slots)
+    if !scene3Attach(slots,nodes,a) || !scene3Attach(slots,nodes,b) || !scene3Reparent(slots,nodes,b,a,false) { return 1 }
+    let m: Affine3
+    affine3Identity(&m)
+    m.m03 = 2.25
+    if !scene3SetLocal(slots,nodes,b,&m) { return 2 }
+    let ids: [u64; 2] = [a,b]
+    let source: [u8; 1024]
+    let bytes: []u8 = slice(source,1024)
+    let used: usize = archiveEncode3(slots,nodes,slice(ids,2),bytes)
+    if used == 0 as usize { return 3 }
+    let payload: [u8; 8]
+    archivePutU64(slice(payload,8),0 as usize,777 as u64)
+    used = archiveAddPayload(bytes,used,2 as usize,99 as u64,slice(payload,8))
+    if used == 0 as usize { return 4 }
+    let assets: [PrefabAsset; 1]
+    assets[0].id = 42 as u64
+    assets[0].offset = 0 as usize
+    assets[0].length = used
+    let manifest: [u8; 128]
+    let recipe: []u8 = slice(manifest,128)
+    let n: usize = prefabManifestBegin(recipe)
+    n = prefabManifestAppend(recipe,n,42 as u64,0 as usize,0 as usize)
+    n = prefabManifestAppend(recipe,n,42 as u64,1 as usize,2 as usize)
+    n = prefabManifestAppend(recipe,n,42 as u64,2 as usize,2 as usize)
+    if n != 96 as usize || !prefabManifestSave("build/nested.npr","build/nested.npr.tmp",slice(recipe,n)) { return 5 }
+    let readback: [u8; 128]
+    let loaded: []u8 = slice(readback,128)
+    if prefabManifestLoad("build/nested.npr",loaded) != n as isize { return 6 }
+    let output: [u8; 2048]
+    let scratch: [u8; 2048]
+    let part: [u8; 1024]
+    let instanceRanges: [PrefabInstanceRange; 3]
+    let resolved: []u8 = slice(output,2048)
+    let total: usize = prefabResolve(slice(loaded,n),slice(assets,1),slice(bytes,used),resolved,slice(part,1024),slice(scratch,2048),slice(instanceRanges,3))
+    if total == 0 as usize || archiveCount(resolved) != 6 as usize || archivePayloadCount(resolved) != 3 as usize { return 7 }
+    let fresh: [u64; 6]
+    if !archiveInstantiate3(slice(resolved,total),slots,nodes,slice(fresh,6)) { return 8 }
+    if slots[ecsIndex(slots,fresh[2])].parent != fresh[1] || slots[ecsIndex(slots,fresh[4])].parent != fresh[3] { return 9 }
+    if !scene3World(slots,nodes,fresh[5],&m) || m.m03 != 6.75 { return 10 }
+    if archiveGetPayload(slice(resolved,total),6 as usize,99 as u64,slice(payload,8)) != 8 as isize || archiveGetU64(slice(payload,8),0 as usize) != 777 as u64 { return 11 }
+    // Invalid attachment and unknown asset must fail without spawning anything.
+    archivePutU64(loaded,88 as usize,3 as u64)
+    if prefabResolve(slice(loaded,n),slice(assets,1),slice(bytes,used),resolved,slice(part,1024),slice(scratch,2048),slice(instanceRanges,3)) != 0 as usize { return 12 }
+    archivePutU64(loaded,88 as usize,2 as u64)
+    archivePutU64(loaded,72 as usize,43 as u64)
+    if prefabResolve(slice(loaded,n),slice(assets,1),slice(bytes,used),resolved,slice(part,1024),slice(scratch,2048),slice(instanceRanges,3)) != 0 as usize { return 13 }
+    return 0
+}
+print(qualifyNested())

@@ -17,3 +17,7 @@ Limits: caller-owned buffers, 100000 nodes/payloads, 65536 bytes per component p
 Native test fixtures are qualification gates, not a claim of success until CI passes.
 
 Typed component integration: component_codec.noqeri provides canonical int/u64/float store/restore APIs against registered DynamicWorld components. Noqeri currently does not implement the Copy constraint for user-defined records. BlobComponentKey provides a fixed-width canonical byte column for such components; archiveStoreBlob/RestoreBlob persist those bytes without unsafe record bit copies. The archive_components test defines a custom GameStats record field codec and restores the component into a separately registered world with a different registration order. Arbitrary record schemas still supply their own field codec and entity-reference policy; this avoids ABI padding/pointer serialization.
+
+## Persistent nested prefab recipes
+
+NPR1 stores reusable asset IDs and parent-instance/local-node attachment ordinals. It retains asset references on disk, not duplicated scene bytes. `prefabResolve` takes a sorted asset catalog and independent work buffers, validates the parent-first graph and resolves instances into an NSE archive before spawning. The nested_prefab_native fixture reuses one two-node asset three times, attaches a grandchild instance, round-trips the manifest through a file and checks component-owner remapping. Asset catalog discovery and custom component entity-reference rewriting remain application policy. There is no live asset hot reload or prefab override system.
