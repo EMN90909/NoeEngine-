@@ -6,8 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
+  portable:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [ecs_scene, advanced_scene, scene3d]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -20,39 +24,49 @@ jobs:
         run: |
           cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build sdk/build --target noqeri --parallel 2
-      - name: Check and run ECS regression tests
+      - name: Check and execute portable fixture
+        shell: bash
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          sdk/build/noqeri check "tests/$FIXTURE.noqeri"
+          result="$(sdk/build/noqeri run "tests/$FIXTURE.noqeri")"
+          printf 'interpreted assertion code: %s\n' "$result"
+          test "$result" = 0
+          for opt in O0 O3; do
+            sdk/build/noqeri emit-c "tests/$FIXTURE.noqeri" "build/$FIXTURE-$opt.c" "-$opt"
+            cc -std=c11 "-$opt" "build/$FIXTURE-$opt.c" -lm -o "build/$FIXTURE-$opt"
+            result="$("build/$FIXTURE-$opt")"
+            printf 'native %s assertion code: %s\n' "$opt" "$result"
+            test "$result" = 0
+          done
+  hosted:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 727bfd60dfe76005fea15eb56732a37e26654ab8
+          path: sdk
+          persist-credentials: false
+      - name: Build pinned SDK
+        run: |
+          cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build sdk/build --target noqeri noqeri_owned_collections --parallel 2
+      - name: Check hosted ECS
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
-          sdk/build/noqeri check tests/ecs_scene.noqeri
-          test "$(sdk/build/noqeri run tests/ecs_scene.noqeri)" = 0
-          for opt in O0 O3; do
-            sdk/build/noqeri build-exe tests/ecs_scene.noqeri "build/ecs-scene-$opt" --backend=c "-$opt"
-            test "$("build/ecs-scene-$opt")" = 0
-          done
-      - name: Check advanced scene regression tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk/build/noqeri check tests/advanced_scene.noqeri
-          test "$(sdk/build/noqeri run tests/advanced_scene.noqeri)" = 0
-          for opt in O0 O3; do
-            sdk/build/noqeri build-exe tests/advanced_scene.noqeri "build/advanced-$opt" --backend=c "-$opt"
-            test "$("build/advanced-$opt")" = 0
-          done
-      - name: Check 3D scene hierarchy
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk/build/noqeri check tests/scene3d.noqeri
-          test "$(sdk/build/noqeri run tests/scene3d.noqeri)" = 0
-          sdk/build/noqeri build-exe tests/scene3d.noqeri build/scene3d --backend=c -O3
-          test "$(build/scene3d)" = 0
-      - name: Check dynamic typed ECS native ABI
-        shell: bash
-        run: |
-          set -euo pipefail
           sdk/build/noqeri check tests/dynamic_world.noqeri --unsafe
-          sdk/build/noqeri build-exe tests/dynamic_world.noqeri build/dynamic-world --backend=c --unsafe -O3
-          test "$(build/dynamic-world)" = 0
+          sdk/build/noqeri emit-c tests/dynamic_world.noqeri build/dynamic.c --unsafe -O3
+          lib="$(find sdk/build -name libnoqeri_owned_collections.a -print -quit)"
+          test -n "$lib"
+          cc -std=c11 -O3 -I sdk/Include -c build/dynamic.c -o build/dynamic.o
+          c++ build/dynamic.o "$lib" -lm -pthread -o build/dynamic-world
+          result="$(build/dynamic-world)"
+          printf 'hosted assertion code: %s\n' "$result"
+          test "$result" = 0
