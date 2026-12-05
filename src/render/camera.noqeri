@@ -1,0 +1,59 @@
+module noeengine.render.camera
+import "../math/affine3d.noqeri"
+import "surface.noqeri"
+// +Z camera, +Y up; canonical clip volume -w<=x,y<=w and 0<=z<=w.
+// perspective: focal = cot(vertical field-of-view / 2), aspect = width/height.
+// orthographic: focal = reciprocal vertical half extent.
+record RenderCamera {
+    view: Affine3
+    perspective: bool
+    focal: float
+    aspect: float
+    near: float
+    far: float
+}
+record RenderVertex {
+    x: float
+    y: float
+    z: float
+    u: float
+    v: float
+}
+record ClipVertex {
+    x: float
+    y: float
+    z: float
+    w: float
+    u: float
+    v: float
+}
+export function renderCameraInit(camera: *RenderCamera,world: *Affine3,perspective: bool,focal: float,aspect: float,near: float,far: float): bool {
+    if camera == null || world == null || !(focal > 0.0 && focal <= 1000000.0 && aspect >= 0.000001 && aspect <= 1000000.0 && near >= 0.000001 && far > near && far <= 1000000000.0 && far-near >= 0.000001) { return false }
+    let view: Affine3
+    if !affine3Inverse(world,&view) { return false }
+    affine3Copy(&view,&camera.view)
+    camera.perspective = perspective
+    camera.focal = focal
+    camera.aspect = aspect
+    camera.near = near
+    camera.far = far
+    return true
+}
+export function renderProject(camera: *RenderCamera,modelView: *Affine3,v: *RenderVertex,out: *ClipVertex): bool {
+    if camera == null || modelView == null || v == null || out == null { return false }
+    let x: float = modelView.m00*v.x+modelView.m01*v.y+modelView.m02*v.z+modelView.m03
+    let y: float = modelView.m10*v.x+modelView.m11*v.y+modelView.m12*v.z+modelView.m13
+    let z: float = modelView.m20*v.x+modelView.m21*v.y+modelView.m22*v.z+modelView.m23
+    if !renderFinite(x) || !renderFinite(y) || !renderFinite(z) || !renderFinite(v.u) || !renderFinite(v.v) { return false }
+    out.x = x*camera.focal/camera.aspect
+    out.y = y*camera.focal
+    out.w = 1.0
+    out.z = (z-camera.near)/(camera.far-camera.near)
+    if camera.perspective {
+        out.w = z
+        out.z = (z-camera.near)*camera.far/(camera.far-camera.near)
+    }
+    out.u = v.u
+    out.v = v.v
+    return renderFinite(out.x) && renderFinite(out.y) && renderFinite(out.z) && renderFinite(out.w)
+}

@@ -1,0 +1,36 @@
+module noeengine.render.surface
+// ARGB8888, straight alpha, row-major tightly packed. Depth is [0,1].
+export function renderSurfaceValid(width: usize,height: usize,capacity: usize): bool {
+    return width > 0 as usize && height > 0 as usize && width <= 8192 as usize && height <= 8192 as usize && height <= capacity/width
+}
+export function renderClear(pixels: []u32,depth: []float,w: usize,h: usize,color: u32): bool {
+    if !renderSurfaceValid(w,h,len(pixels)) || !renderSurfaceValid(w,h,len(depth)) { return false }
+    let i: usize = 0 as usize
+    while i < w*h { pixels[i] = color depth[i] = 1.0 i = i+1 as usize }
+    return true
+}
+export function renderARGB(a: u32,r: u32,g: u32,b: u32): u32 {
+    return (a%256 as u32)*16777216 as u32+(r%256 as u32)*65536 as u32+(g%256 as u32)*256 as u32+b%256 as u32
+}
+function renderChannel(c: u32,divisor: u32): u32 { return c/divisor%256 as u32 }
+// Integer rounded source-over in straight-alpha representation.
+export function renderBlend(dst: u32,src: u32): u32 {
+    let sa: u32 = renderChannel(src,16777216 as u32)
+    if sa == 0 as u32 { return dst }
+    if sa == 255 as u32 { return src }
+    let da: u32 = renderChannel(dst,16777216 as u32)
+    let carry: u32 = da*(255 as u32-sa)
+    let weight: u32 = sa*255 as u32+carry
+    let a: u32 = (weight+127 as u32)/255 as u32
+    let r: u32 = (renderChannel(src,65536 as u32)*sa*255 as u32+renderChannel(dst,65536 as u32)*carry+weight/2 as u32)/weight
+    let g: u32 = (renderChannel(src,256 as u32)*sa*255 as u32+renderChannel(dst,256 as u32)*carry+weight/2 as u32)/weight
+    let b: u32 = (renderChannel(src,1 as u32)*sa*255 as u32+renderChannel(dst,1 as u32)*carry+weight/2 as u32)/weight
+    return renderARGB(a,r,g,b)
+}
+export function renderTint(src: u32,tint: u32): u32 {
+    return renderARGB((renderChannel(src,16777216 as u32)*renderChannel(tint,16777216 as u32)+127 as u32)/255 as u32,(renderChannel(src,65536 as u32)*renderChannel(tint,65536 as u32)+127 as u32)/255 as u32,(renderChannel(src,256 as u32)*renderChannel(tint,256 as u32)+127 as u32)/255 as u32,(renderChannel(src,1 as u32)*renderChannel(tint,1 as u32)+127 as u32)/255 as u32)
+}
+export function renderFinite(v: float): bool { return v >= -1000000000000.0 && v <= 1000000000000.0 }
+export function renderMin(a: float,b: float): float { if a < b { return a } return b }
+export function renderMax(a: float,b: float): float { if a > b { return a } return b }
+export function renderClamp(a: float,lo: float,hi: float): float { return renderMin(hi,renderMax(lo,a)) }

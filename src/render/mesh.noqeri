@@ -1,0 +1,170 @@
+module noeengine.render.mesh
+import "surface.noqeri"
+import "camera.noqeri"
+import "../math/affine3d.noqeri"
+import "../ecs/world.noqeri"
+import "../scene/scene3d.noqeri"
+record ScreenVertex {
+    x: float
+    y: float
+    z: float
+    invw: float
+    u: float
+    v: float
+}
+function clipCopy(a: *ClipVertex,b: *ClipVertex): void {
+    b.x=a.x b.y=a.y b.z=a.z b.w=a.w b.u=a.u b.v=a.v
+}
+function clipDistance(v: *ClipVertex,p: int): float {
+    if p == 0 { return v.x+v.w }
+    if p == 1 { return v.w-v.x }
+    if p == 2 { return v.y+v.w }
+    if p == 3 { return v.w-v.y }
+    if p == 4 { return v.z }
+    return v.w-v.z
+}
+function clipMix(a: *ClipVertex,b: *ClipVertex,t: float,out: *ClipVertex): void {
+    out.x=a.x+(b.x-a.x)*t
+    out.y=a.y+(b.y-a.y)*t
+    out.z=a.z+(b.z-a.z)*t
+    out.w=a.w+(b.w-a.w)*t
+    out.u=a.u+(b.u-a.u)*t
+    out.v=a.v+(b.v-a.v)*t
+}
+// Triangle clipped against all six homogeneous clip planes. Maximum nine
+// vertices mathematically; caller provides 12-slot buffers for safety.
+function clipPlane(input: []ClipVertex,n: usize,output: []ClipVertex,p: int): usize {
+    if n == 0 as usize { return 0 as usize }
+    let j: usize = n-1 as usize
+    let da: float = clipDistance(&input[j],p)
+    let count: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < n {
+        let db: float = clipDistance(&input[i],p)
+        if (da >= 0.0 && db < 0.0) || (da < 0.0 && db >= 0.0) {
+            if count >= len(output) { return 0 as usize }
+            clipMix(&input[j],&input[i],da/(da-db),&output[count])
+            count=count+1 as usize
+        }
+        if db >= 0.0 {
+            if count >= len(output) { return 0 as usize }
+            clipCopy(&input[i],&output[count])
+            count=count+1 as usize
+        }
+        j=i da=db i=i+1 as usize
+    }
+    return count
+}
+function screenFromClip(v: *ClipVertex,w: usize,h: usize,out: *ScreenVertex): bool {
+    if !(v.w > 0.000000000001) { return false }
+    let r: float = 1.0/v.w
+    out.x=(v.x*r+1.0)*0.5*w as float
+    out.y=(1.0-v.y*r)*0.5*h as float
+    out.z=renderClamp(v.z*r,0.0,1.0)
+    out.invw=r
+    out.u=v.u*r
+    out.v=v.v*r
+    return true
+}
+function edge(a: *ScreenVertex,b: *ScreenVertex,x: float,y: float): float {
+    return (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x)
+}
+function topEdge(a: *ScreenVertex,b: *ScreenVertex): bool {
+    return b.y<a.y || (b.y==a.y && b.x>a.x)
+}
+function edgeInside(v: float,top: bool): bool { return v>0.0 || (v==0.0 && top) }
+// Opaque / alpha-test pass. Fully opaque output; translucent texture pixels
+// below threshold are discarded, not sorted/blended into the opaque pass.
+function drawScreen(pixels: []u32,depth: []float,w: usize,h: usize,a: *ScreenVertex,b: *ScreenVertex,c: *ScreenVertex,tex: []u32,tw: usize,th: usize,tint: u32,cutoff: u32,cull: bool): void {
+    let area: float = edge(a,b,c.x,c.y)
+    if area == 0.0 || (cull && area <= 0.0) { return }
+    let bb: *ScreenVertex = b
+    let cc: *ScreenVertex = c
+    if area < 0.0 { bb=c cc=b area=0.0-area }
+    let left: usize = renderClamp(renderMin(a.x,renderMin(bb.x,cc.x)),0.0,w as float) as usize
+    let right: usize = renderClamp(renderMax(a.x,renderMax(bb.x,cc.x))+1.0,0.0,w as float) as usize
+    let top: usize = renderClamp(renderMin(a.y,renderMin(bb.y,cc.y)),0.0,h as float) as usize
+    let bottom: usize = renderClamp(renderMax(a.y,renderMax(bb.y,cc.y))+1.0,0.0,h as float) as usize
+    let y: usize = top
+    while y < bottom {
+        let x: usize = left
+        while x < right {
+            let px: float = x as float+0.5
+            let py: float = y as float+0.5
+            let e0: float = edge(bb,cc,px,py)
+            let e1: float = edge(cc,a,px,py)
+            let e2: float = edge(a,bb,px,py)
+            if edgeInside(e0,topEdge(bb,cc)) && edgeInside(e1,topEdge(cc,a)) && edgeInside(e2,topEdge(a,bb)) {
+                let f0: float = e0/area
+                let f1: float = e1/area
+                let f2: float = e2/area
+                let z: float = a.z*f0+bb.z*f1+cc.z*f2
+                let i: usize = y*w+x
+                if z < depth[i] {
+                    let color: u32 = tint
+                    if tw != 0 as usize {
+                        let den: float = a.invw*f0+bb.invw*f1+cc.invw*f2
+                        let u: float = renderClamp((a.u*f0+bb.u*f1+cc.u*f2)/den,0.0,1.0)
+                        let v: float = renderClamp((a.v*f0+bb.v*f1+cc.v*f2)/den,0.0,1.0)
+                        let tx: usize = renderMin((tw-1 as usize) as float,u*tw as float) as usize
+                        let ty: usize = renderMin((th-1 as usize) as float,v*th as float) as usize
+                        color = renderTint(tex[ty*tw+tx],tint)
+                    }
+                    if color/16777216 as u32 >= cutoff {
+                        pixels[i] = 4278190080 as u32+color%16777216 as u32
+                        depth[i] = z
+                    }
+                }
+            }
+            x=x+1 as usize
+        }
+        y=y+1 as usize
+    }
+}
+export function renderMesh(pixels: []u32,depth: []float,w: usize,h: usize,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera,tex: []u32,tw: usize,th: usize,tint: u32,cutoff: u32,cull: bool): bool {
+    if model == null || camera == null || !renderSurfaceValid(w,h,len(pixels)) || !renderSurfaceValid(w,h,len(depth)) || len(indices)%3 as usize != 0 as usize || cutoff == 0 as u32 || cutoff > 255 as u32 { return false }
+    if (tw==0 as usize && th!=0 as usize) || (tw!=0 as usize && !renderSurfaceValid(tw,th,len(tex))) { return false }
+    let mv: Affine3
+    affine3Mul(&camera.view,model,&mv)
+    // Validate entire mesh before touching framebuffer.
+    let i: usize = 0 as usize
+    let probe: ClipVertex
+    while i < len(indices) {
+        if indices[i] as usize >= len(vertices) || !renderProject(camera,&mv,&vertices[indices[i] as usize],&probe) { return false }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    let first: [ClipVertex; 12]
+    let second: [ClipVertex; 12]
+    let a: []ClipVertex = slice(first,12)
+    let b: []ClipVertex = slice(second,12)
+    while i < len(indices) {
+        let j: usize = 0 as usize
+        while j < 3 as usize { renderProject(camera,&mv,&vertices[indices[i+j] as usize],&a[j]) j=j+1 as usize }
+        let n: usize = 3 as usize
+        let plane: int = 0
+        while plane < 6 && n != 0 as usize {
+            n=clipPlane(a,n,b,plane)
+            j=0 as usize
+            while j < n { clipCopy(&b[j],&a[j]) j=j+1 as usize }
+            plane=plane+1
+        }
+        j=1 as usize
+        while j+1 as usize < n {
+            let p0: ScreenVertex
+            let p1: ScreenVertex
+            let p2: ScreenVertex
+            if screenFromClip(&a[0],w,h,&p0) && screenFromClip(&a[j],w,h,&p1) && screenFromClip(&a[j+1 as usize],w,h,&p2) {
+                drawScreen(pixels,depth,w,h,&p0,&p1,&p2,tex,tw,th,tint,cutoff,cull)
+            }
+            j=j+1 as usize
+        }
+        i=i+3 as usize
+    }
+    return true
+}
+export function renderEntityMesh(slots: []EntitySlot,nodes: []Scene3Node,id: u64,pixels: []u32,depth: []float,w: usize,h: usize,vertices: []RenderVertex,indices: []u32,camera: *RenderCamera,tex: []u32,tw: usize,th: usize,tint: u32,cutoff: u32,cull: bool): bool {
+    let model: Affine3
+    if !scene3World(slots,nodes,id,&model) { return false }
+    return renderMesh(pixels,depth,w,h,vertices,indices,&model,camera,tex,tw,th,tint,cutoff,cull)
+}

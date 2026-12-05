@@ -1,0 +1,45 @@
+module noeengine.render.sprite
+import "surface.noqeri"
+import "../ecs/world.noqeri"
+import "../scene/hierarchy.noqeri"
+// Affine maps normalized local sprite coordinates [0,1]^2 to pixel coordinates.
+// Texture memory must not overlap target memory. Draw order = caller order.
+export function renderSprite(pixels: []u32,w: usize,h: usize,tex: []u32,tw: usize,th: usize,m: *SceneTransform,tint: u32): bool {
+    if m == null || !renderSurfaceValid(w,h,len(pixels)) || !renderSurfaceValid(tw,th,len(tex)) { return false }
+    if !renderFinite(m.a) || !renderFinite(m.b) || !renderFinite(m.c) || !renderFinite(m.d) || !renderFinite(m.x) || !renderFinite(m.y) { return false }
+    let det: float = m.a*m.d-m.b*m.c
+    if !(det > 0.000000000001 || det < -0.000000000001) { return false }
+    let x0: float = m.x+renderMin(0.0,m.a)+renderMin(0.0,m.c)
+    let y0: float = m.y+renderMin(0.0,m.b)+renderMin(0.0,m.d)
+    let x1: float = m.x+renderMax(0.0,m.a)+renderMax(0.0,m.c)
+    let y1: float = m.y+renderMax(0.0,m.b)+renderMax(0.0,m.d)
+    let left: usize = renderClamp(x0,0.0,w as float) as usize
+    let top: usize = renderClamp(y0,0.0,h as float) as usize
+    let right: usize = renderClamp(x1+1.0,0.0,w as float) as usize
+    let bottom: usize = renderClamp(y1+1.0,0.0,h as float) as usize
+    let y: usize = top
+    while y < bottom {
+        let x: usize = left
+        while x < right {
+            let dx: float = x as float+0.5-m.x
+            let dy: float = y as float+0.5-m.y
+            let u: float = (m.d*dx-m.c*dy)/det
+            let v: float = (m.a*dy-m.b*dx)/det
+            if u >= 0.0 && u < 1.0 && v >= 0.0 && v < 1.0 {
+                let tx: usize = renderMin((tw-1 as usize) as float,u*tw as float) as usize
+                let ty: usize = renderMin((th-1 as usize) as float,v*th as float) as usize
+                let i: usize = y*w+x
+                pixels[i] = renderBlend(pixels[i],renderTint(tex[ty*tw+tx],tint))
+            }
+            x = x+1 as usize
+        }
+        y = y+1 as usize
+    }
+    return true
+}
+export function renderEntitySprite(slots: []EntitySlot,id: u64,pixels: []u32,w: usize,h: usize,tex: []u32,tw: usize,th: usize): bool {
+    if !ecsHas(slots,id,4 as u64) { return false }
+    let m: SceneTransform
+    if !sceneWorld(slots,id,&m) { return false }
+    return renderSprite(pixels,w,h,tex,tw,th,&m,slots[ecsIndex(slots,id)].sprite)
+}

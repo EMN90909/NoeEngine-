@@ -1,0 +1,59 @@
+import "../src/render/surface.noqeri"
+import "../src/render/sprite.noqeri"
+import "../src/render/mesh.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+import "../src/ecs/world.noqeri"
+import "../src/scene/scene3d.noqeri"
+import "../src/scene/hierarchy.noqeri"
+function qualifyRender(): int {
+    let colors: [u32; 1025]
+    let depths: [float; 1025]
+    let pixels: []u32 = slice(colors,1025)
+    let depth: []float = slice(depths,1025)
+    colors[1024]=123 as u32
+    depths[1024]=7.0
+    if !renderClear(pixels,depth,32 as usize,32 as usize,4278190080 as u32) { return 1 }
+    if colors[1024]!=123 as u32 || depths[1024]!=7.0 { return 2 }
+    let texture: [u32; 4] = [4294901760 as u32,4278255360 as u32,4278190335 as u32,4294967295 as u32]
+    let tex: []u32 = slice(texture,4)
+    let m: SceneTransform
+    m.a=8.0 m.d=8.0 m.x=2.0 m.y=2.0
+    if !renderSprite(pixels,32 as usize,32 as usize,tex,2 as usize,2 as usize,&m,4294967295 as u32) { return 3 }
+    if colors[2*32+2]!=texture[0] || colors[2*32+9]!=texture[1] || colors[9*32+2]!=texture[2] || colors[9*32+9]!=texture[3] { return 4 }
+    if renderBlend(4278190080 as u32,2164195328 as u32)!=4286578688 as u32 { return 5 }
+    m.x=-4.0 m.y=-4.0
+    if !renderSprite(pixels,32 as usize,32 as usize,tex,2 as usize,2 as usize,&m,4294967295 as u32) || colors[0]!=texture[3] { return 6 }
+    renderClear(pixels,depth,32 as usize,32 as usize,4278190080 as u32)
+    let model: Affine3
+    affine3Identity(&model)
+    let camera: RenderCamera
+    if !renderCameraInit(&camera,&model,true,1.0,1.0,1.0,10.0) { return 7 }
+    let verts: [RenderVertex; 3]
+    verts[0].x=-1.0 verts[0].y=-1.0 verts[0].z=3.0
+    verts[1].x=1.0 verts[1].y=-1.0 verts[1].z=3.0 verts[1].u=1.0
+    verts[2].x=0.0 verts[2].y=1.0 verts[2].z=3.0 verts[2].v=1.0
+    let indices: [u32; 3] = [0 as u32,1 as u32,2 as u32]
+    let v: []RenderVertex = slice(verts,3)
+    let idx: []u32 = slice(indices,3)
+    if !renderMesh(pixels,depth,32 as usize,32 as usize,v,idx,&model,&camera,tex,0 as usize,0 as usize,4294901760 as u32,1 as u32,false) { return 8 }
+    if colors[16*32+16]!=4294901760 as u32 || !(depth[16*32+16]<1.0) { return 9 }
+    model.m23=2.0
+    if !renderMesh(pixels,depth,32 as usize,32 as usize,v,idx,&model,&camera,tex,0 as usize,0 as usize,4278255360 as u32,1 as u32,false) || colors[16*32+16]!=4294901760 as u32 { return 10 }
+    model.m23=-1.0
+    if !renderMesh(pixels,depth,32 as usize,32 as usize,v,idx,&model,&camera,tex,0 as usize,0 as usize,4278255360 as u32,1 as u32,false) || colors[16*32+16]!=4278255360 as u32 { return 11 }
+    renderClear(pixels,depth,32 as usize,32 as usize,4278190080 as u32)
+    affine3Identity(&model)
+    verts[2].z=0.5
+    if !renderMesh(pixels,depth,32 as usize,32 as usize,v,idx,&model,&camera,tex,2 as usize,2 as usize,4294967295 as u32,1 as u32,false) { return 12 }
+    let count: usize=0 as usize
+    let i: usize=0 as usize
+    while i<1024 as usize { if colors[i]!=4278190080 as u32 { count=count+1 as usize } i=i+1 as usize }
+    if count==0 as usize || count>=1024 as usize { return 13 }
+    let before: u32=colors[16*32+16]
+    indices[2]=99 as u32
+    if renderMesh(pixels,depth,32 as usize,32 as usize,v,idx,&model,&camera,tex,2 as usize,2 as usize,4294967295 as u32,1 as u32,false) || colors[16*32+16]!=before { return 14 }
+    if colors[1024]!=123 as u32 || depths[1024]!=7.0 { return 15 }
+    return 0
+}
+print(qualifyRender())
