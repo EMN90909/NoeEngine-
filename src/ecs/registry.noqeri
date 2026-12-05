@@ -1,0 +1,187 @@
+module noeengine.ecs.registry
+import "world.noqeri"
+// Hosted SDK map ABI. Unique monotonic entity IDs; zero means invalid.
+// One world owns all component maps and the entity mask map. No copied worlds.
+extern function nq_value_map_new_copy(keyWidth: usize,keyAlignment: usize,valueWidth: usize,valueAlignment: usize): isize
+extern function nq_value_map_put(handle: isize,key: *u8,value: *u8): isize
+extern function nq_value_map_get(handle: isize,key: *u8,value: *u8): isize
+extern function nq_value_map_remove(handle: isize,key: *u8): isize
+extern function nq_value_map_close(handle: isize): isize
+
+record RegisteredComponent {
+    handle: isize
+    width: usize
+    alignment: usize
+    schema: u64
+}
+record DynamicWorld {
+    entities: isize
+    nextId: u64
+    live: usize
+    count: usize
+    components: [RegisteredComponent; 64]
+    failed: bool
+}
+record ComponentKey<T> {
+    world: isize
+    index: usize
+    schema: u64
+}
+function registryMap(width: usize,alignment: usize): isize {
+    let key: u64 = 0 as u64
+    unsafe { return nq_value_map_new_copy(sizeOf(key),alignOf(key),width,alignment) }
+}
+function registryMaskGet(world: *DynamicWorld,id: u64,out: *u64): bool {
+    if world == null || world.entities <= 0 as isize || world.failed || id == 0 as u64 { return false }
+    let key: u64 = id
+    unsafe { return nq_value_map_get(world.entities,(&key) as *u8,out as *u8) == 0 as isize }
+}
+function registryMaskPut(world: *DynamicWorld,id: u64,mask: u64): bool {
+    let key: u64 = id
+    let value: u64 = mask
+    unsafe { return nq_value_map_put(world.entities,(&key) as *u8,(&value) as *u8) == 0 as isize }
+}
+function registryBit(index: usize): u64 {
+    let bit: u64 = 1 as u64
+    let i: usize = 0 as usize
+    if index >= 64 as usize { return 0 as u64 }
+    while i < index { bit = bit*2 as u64 i = i+1 as usize }
+    return bit
+}
+export function dynamicOpen(world: *DynamicWorld): bool {
+    if world == null || world.entities != 0 as isize { return false }
+    let sample: u64 = 0 as u64
+    let h: isize = registryMap(sizeOf(sample),alignOf(sample))
+    if h <= 0 as isize { return false }
+    world.entities = h
+    world.nextId = 1 as u64
+    world.live = 0 as usize
+    world.count = 0 as usize
+    world.failed = false
+    return true
+}
+export function dynamicSpawn(world: *DynamicWorld): u64 {
+    if world == null || world.entities <= 0 as isize || world.failed || world.nextId >= 9223372036854775807 as u64 { return 0 as u64 }
+    let id: u64 = world.nextId
+    if !registryMaskPut(world,id,0 as u64) { return 0 as u64 }
+    world.nextId = id+1 as u64
+    world.live = world.live+1 as usize
+    return id
+}
+export function dynamicAlive(world: *DynamicWorld,id: u64): bool {
+    let mask: u64 = 0 as u64
+    return registryMaskGet(world,id,&mask)
+}
+// Explicit schema identifiers are unique within a world, and must be stable
+// for each concrete T. Only pointer-free Copy data is allowed by contract.
+export function dynamicRegister<T: Copy>(world: *DynamicWorld,schema: u64,sample: T,out: *ComponentKey<T>): bool {
+    if world == null || out == null || world.failed || world.entities <= 0 as isize || schema == 0 as u64 || world.count >= 64 as usize { return false }
+    let i: usize = 0 as usize
+    while i < world.count {
+        if world.components[i].schema == schema { return false }
+        i = i+1 as usize
+    }
+    let h: isize = registryMap(sizeOf(sample),alignOf(sample))
+    if h <= 0 as isize { return false }
+    i = world.count
+    world.components[i].handle = h
+    world.components[i].width = sizeOf(sample)
+    world.components[i].alignment = alignOf(sample)
+    world.components[i].schema = schema
+    out.world = world.entities
+    out.index = i
+    out.schema = schema
+    world.count = i+1 as usize
+    return true
+}
+function dynamicKeyValid<T>(world: *DynamicWorld,key: *ComponentKey<T>,sample: T): bool {
+    if world == null || key == null || world.failed || world.entities <= 0 as isize || key.world != world.entities || key.index >= world.count { return false }
+    return world.components[key.index].schema == key.schema && world.components[key.index].width == sizeOf(sample) && world.components[key.index].alignment == alignOf(sample)
+}
+export function dynamicPut<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,id: u64,value: T): bool {
+    if !dynamicKeyValid(world,key,value) { return false }
+    let mask: u64 = 0 as u64
+    if !registryMaskGet(world,id,&mask) { return false }
+    let bit: u64 = registryBit(key.index)
+    let entity: u64 = id
+    let h: isize = world.components[key.index].handle
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_map_put(h,(&entity) as *u8,(&value) as *u8) }
+    if status != 0 as isize { return false }
+    if ecsMaskAnd(mask,bit) == bit { return true }
+    if registryMaskPut(world,id,mask+bit) { return true }
+    unsafe { status = nq_value_map_remove(h,(&entity) as *u8) }
+    if status != 0 as isize { world.failed = true }
+    return false
+}
+export function dynamicGet<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,id: u64,fallback: T,out: *T): bool {
+    if out == null || !dynamicKeyValid(world,key,fallback) { return false }
+    let mask: u64 = 0 as u64
+    if !registryMaskGet(world,id,&mask) || ecsMaskAnd(mask,registryBit(key.index)) == 0 as u64 { return false }
+    let entity: u64 = id
+    let value: T = fallback
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_map_get(world.components[key.index].handle,(&entity) as *u8,(&value) as *u8) }
+    if status != 0 as isize { return false }
+    *out = value
+    return true
+}
+export function dynamicRemove<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,id: u64,sample: T): bool {
+    if !dynamicKeyValid(world,key,sample) { return false }
+    let mask: u64 = 0 as u64
+    let bit: u64 = registryBit(key.index)
+    if !registryMaskGet(world,id,&mask) || ecsMaskAnd(mask,bit) == 0 as u64 { return false }
+    if !registryMaskPut(world,id,mask-bit) { return false }
+    let entity: u64 = id
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_map_remove(world.components[key.index].handle,(&entity) as *u8) }
+    if status != 0 as isize { world.failed = true return false }
+    return true
+}
+export function dynamicDestroy(world: *DynamicWorld,id: u64): bool {
+    let mask: u64 = 0 as u64
+    if !registryMaskGet(world,id,&mask) { return false }
+    let key: u64 = id
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_map_remove(world.entities,(&key) as *u8) }
+    if status != 0 as isize { return false }
+    let i: usize = 0 as usize
+    while i < world.count {
+        if ecsMaskAnd(mask,registryBit(i)) != 0 as u64 {
+            unsafe { status = nq_value_map_remove(world.components[i].handle,(&key) as *u8) }
+            if status != 0 as isize { world.failed = true }
+        }
+        i = i+1 as usize
+    }
+    world.live = world.live-1 as usize
+    return !world.failed
+}
+// Monotonic iteration; no structural mutations during query.
+export function dynamicQuery(world: *DynamicWorld,after: u64,required: u64,excluded: u64): u64 {
+    if world == null || world.failed || world.entities <= 0 as isize || after >= world.nextId { return 0 as u64 }
+    let id: u64 = after+1 as u64
+    while id < world.nextId {
+        let mask: u64 = 0 as u64
+        if registryMaskGet(world,id,&mask) && ecsMaskAnd(mask,required) == required && ecsMaskAnd(mask,excluded) == 0 as u64 { return id }
+        id = id+1 as u64
+    }
+    return 0 as u64
+}
+export function dynamicClose(world: *DynamicWorld): bool {
+    if world == null || world.entities <= 0 as isize { return false }
+    let ok: bool = true
+    let i: usize = 0 as usize
+    while i < world.count {
+        let status: isize = -1 as isize
+        unsafe { status = nq_value_map_close(world.components[i].handle) }
+        if status != 0 as isize { ok = false }
+        world.components[i].handle = 0 as isize
+        i = i+1 as usize
+    }
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_map_close(world.entities) }
+    world.entities = 0 as isize
+    world.count = 0 as usize
+    world.live = 0 as usize
+    return ok && status == 0 as isize
+}

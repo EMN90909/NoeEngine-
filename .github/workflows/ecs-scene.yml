@@ -49,3 +49,10 @@ jobs:
           test "$(sdk/build/noqeri run tests/scene3d.noqeri)" = 0
           sdk/build/noqeri build-exe tests/scene3d.noqeri build/scene3d --backend=c -O3
           test "$(build/scene3d)" = 0
+      - name: Check dynamic typed ECS native ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk/build/noqeri check tests/dynamic_world.noqeri --unsafe
+          sdk/build/noqeri build-exe tests/dynamic_world.noqeri build/dynamic-world --backend=c --unsafe -O3
+          test "$(build/dynamic-world)" = 0

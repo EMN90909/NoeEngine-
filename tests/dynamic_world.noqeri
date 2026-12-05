@@ -1,0 +1,23 @@
+import "../src/ecs/registry.noqeri"
+function verifyDynamic(): int {
+    let world: DynamicWorld
+    if !dynamicOpen(&world) { return 1 }
+    let hp: ComponentKey<int>
+    let speed: ComponentKey<float>
+    if !dynamicRegister(&world,100 as u64,0,&hp) || !dynamicRegister(&world,101 as u64,0.0,&speed) { dynamicClose(&world) return 2 }
+    let i: int = 0
+    let last: u64 = 0 as u64
+    while i < 2048 {
+        last = dynamicSpawn(&world)
+        if last == 0 as u64 || !dynamicPut(&world,&hp,last,i) { dynamicClose(&world) return 3 }
+        i = i+1
+    }
+    let value: int = 0
+    if !dynamicGet(&world,&hp,last,0,&value) || value != 2047 { dynamicClose(&world) return 4 }
+    if !dynamicPut(&world,&speed,last,12.5) || dynamicQuery(&world,0 as u64,3 as u64,0 as u64) != last { dynamicClose(&world) return 5 }
+    if !dynamicDestroy(&world,last) || dynamicAlive(&world,last) || dynamicGet(&world,&hp,last,0,&value) { dynamicClose(&world) return 6 }
+    if world.live != 2047 as usize || dynamicSpawn(&world) <= last { dynamicClose(&world) return 7 }
+    if !dynamicClose(&world) { return 8 }
+    return 0
+}
+print(verifyDynamic())
