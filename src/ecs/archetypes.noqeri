@@ -32,7 +32,7 @@ export function archetypeNext(rows: []ArchetypeRow,count: usize,start: usize,req
     if count > len(rows) { return len(rows) }
     let i: usize = start
     while i < count {
-        if (rows[i].mask & required) == required && (rows[i].mask & excluded) == 0 as u64 { return i }
+        if ecsMaskAnd(rows[i].mask,required) == required && ecsMaskAnd(rows[i].mask,excluded) == 0 as u64 { return i }
         i = i+1 as usize
     }
     return count

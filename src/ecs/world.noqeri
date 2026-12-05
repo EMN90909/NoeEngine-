@@ -1,5 +1,22 @@
 module noeengine.ecs.world
 
+// Arithmetic masks: Noqeri has no infix bitwise operators.
+export function ecsMaskAnd(a: u64,b: u64): u64 {
+    let x: u64 = a
+    let y: u64 = b
+    let place: u64 = 1 as u64
+    let result: u64 = 0 as u64
+    while x != 0 as u64 && y != 0 as u64 {
+        if x % 2 as u64 == 1 as u64 && y % 2 as u64 == 1 as u64 { result = result+place }
+        x = x/2 as u64
+        y = y/2 as u64
+        if x != 0 as u64 && y != 0 as u64 { place = place*2 as u64 }
+    }
+    return result
+}
+export function ecsMaskOr(a: u64,b: u64): u64 { return a+(b-ecsMaskAnd(a,b)) }
+
+
 // One caller-owned slice is one world. Do not resize or copy live storage.
 // Handle = generation * 2^32 + one-based slot. Zero is invalid/root.
 // Bits: 1 transform (mandatory), 2 velocity, 4 sprite; higher bits are tags.
@@ -84,23 +101,23 @@ export function ecsDestroy(slots: []EntitySlot, id: u64): bool {
 export function ecsHas(slots: []EntitySlot, id: u64, required: u64): bool {
     let i: usize = ecsIndex(slots, id)
     if i == len(slots) { return false }
-    return (slots[i].mask & required) == required
+    return ecsMaskAnd(slots[i].mask,required) == required
 }
 // Custom tags are bits 3..63. Built-in data is written through typed setters.
 export function ecsTagsAdd(slots: []EntitySlot, id: u64, tags: u64): bool {
-    if (tags & 7 as u64) != 0 as u64 { return false }
+    if ecsMaskAnd(tags,7 as u64) != 0 as u64 { return false }
     let i: usize = ecsIndex(slots, id)
     if i == len(slots) { return false }
-    slots[i].mask = slots[i].mask | tags
+    slots[i].mask = ecsMaskOr(slots[i].mask,tags)
     return true
 }
 export function ecsRemove(slots: []EntitySlot, id: u64, mask: u64): bool {
-    if (mask & 1 as u64) != 0 as u64 { return false }
+    if ecsMaskAnd(mask,1 as u64) != 0 as u64 { return false }
     let i: usize = ecsIndex(slots, id)
     if i == len(slots) { return false }
-    slots[i].mask = slots[i].mask - (slots[i].mask & mask)
-    if (mask & 2 as u64) != 0 as u64 { slots[i].vx = 0.0 slots[i].vy = 0.0 }
-    if (mask & 4 as u64) != 0 as u64 { slots[i].sprite = 0 as u32 }
+    slots[i].mask = slots[i].mask - ecsMaskAnd(slots[i].mask,mask)
+    if ecsMaskAnd(mask,2 as u64) != 0 as u64 { slots[i].vx = 0.0 slots[i].vy = 0.0 }
+    if ecsMaskAnd(mask,4 as u64) != 0 as u64 { slots[i].sprite = 0 as u32 }
     return true
 }
 export function ecsVelocity(slots: []EntitySlot, id: u64, vx: float, vy: float): bool {
@@ -108,14 +125,14 @@ export function ecsVelocity(slots: []EntitySlot, id: u64, vx: float, vy: float):
     if i == len(slots) { return false }
     slots[i].vx = vx
     slots[i].vy = vy
-    slots[i].mask = slots[i].mask | 2 as u64
+    slots[i].mask = ecsMaskOr(slots[i].mask,2 as u64)
     return true
 }
 export function ecsSprite(slots: []EntitySlot, id: u64, color: u32): bool {
     let i: usize = ecsIndex(slots, id)
     if i == len(slots) { return false }
     slots[i].sprite = color
-    slots[i].mask = slots[i].mask | 4 as u64
+    slots[i].mask = ecsMaskOr(slots[i].mask,4 as u64)
     return true
 }
 // Return matching slot or len(slots). Resume at previous result + 1.
@@ -123,7 +140,7 @@ export function ecsSprite(slots: []EntitySlot, id: u64, color: u32): bool {
 export function ecsQueryNext(slots: []EntitySlot, start: usize, required: u64, excluded: u64): usize {
     let i: usize = start
     while i < len(slots) {
-        if slots[i].alive && (slots[i].mask & required) == required && (slots[i].mask & excluded) == 0 as u64 { return i }
+        if slots[i].alive && ecsMaskAnd(slots[i].mask,required) == required && ecsMaskAnd(slots[i].mask,excluded) == 0 as u64 { return i }
         i = i + 1 as usize
     }
     return len(slots)
@@ -141,7 +158,7 @@ export function ecsIntegrate(slots: []EntitySlot, dt: float): bool {
     if !(dt >= 0.0 && dt <= 0.25) { return false }
     let i: usize = 0 as usize
     while i < len(slots) {
-        if slots[i].alive && (slots[i].mask & 3 as u64) == 3 as u64 {
+        if slots[i].alive && ecsMaskAnd(slots[i].mask,3 as u64) == 3 as u64 {
             slots[i].x = slots[i].x + slots[i].vx * dt
             slots[i].y = slots[i].y + slots[i].vy * dt
         }

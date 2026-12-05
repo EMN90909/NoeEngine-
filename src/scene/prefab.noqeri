@@ -53,11 +53,11 @@ export function prefabEncode(slots: []EntitySlot,ids: []u64,words: []i64): bool 
         words[k+5 as usize] = (slots[s].x*1000000.0) as i64
         words[k+6 as usize] = (slots[s].y*1000000.0) as i64
         words[k+7 as usize] = 0 as i64
-        if (slots[s].mask & 2 as u64) != 0 as u64 { words[k+7 as usize] = 1 as i64 }
+        if ecsMaskAnd(slots[s].mask,2 as u64) != 0 as u64 { words[k+7 as usize] = 1 as i64 }
         words[k+8 as usize] = (slots[s].vx*1000000.0) as i64
         words[k+9 as usize] = (slots[s].vy*1000000.0) as i64
         words[k+10 as usize] = 0 as i64
-        if (slots[s].mask & 4 as u64) != 0 as u64 { words[k+10 as usize] = 1 as i64 }
+        if ecsMaskAnd(slots[s].mask,4 as u64) != 0 as u64 { words[k+10 as usize] = 1 as i64 }
         words[k+11 as usize] = slots[s].sprite as i64
         i = i+1 as usize
     }

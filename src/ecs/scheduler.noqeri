@@ -1,4 +1,5 @@
 module noeengine.ecs.scheduler
+import "world.noqeri"
 // Conflict-free ordered stage planning. Execution remains host-controlled.
 // A structural writer is a global barrier. All component accesses must be declared.
 record EcsSystemAccess {
@@ -7,7 +8,7 @@ record EcsSystemAccess {
     structural: bool
 }
 export function ecsSystemsConflict(a: *EcsSystemAccess,b: *EcsSystemAccess): bool {
-    return a.structural || b.structural || (a.writes & (b.reads | b.writes)) != 0 as u64 || (b.writes & a.reads) != 0 as u64
+    return a.structural || b.structural || ecsMaskAnd(a.writes,ecsMaskOr(b.reads,b.writes)) != 0 as u64 || ecsMaskAnd(b.writes,a.reads) != 0 as u64
 }
 export function ecsPlanStages(systems: []EcsSystemAccess,stages: []usize): bool {
     if len(stages) < len(systems) { return false }
