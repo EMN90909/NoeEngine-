@@ -1,0 +1,13 @@
+module noeengine.render.particles
+import "vulkan.noqeri"
+extern function nq_vk_compute_vec4(handle: isize,shader: string,input: *float,count: usize,output: *float): isize
+extern function nq_vk_clock_ns(): u64
+// Particle state = x,y,vx,vy. Shader uses fixed 1/60-second step.
+// Both slices hold count*4 scalars; distinct buffers required. No CPU fallback.
+export function renderParticleStep(renderer: *VulkanRenderer,shader: string,input: []float,output: []float,count: usize): bool {
+    if renderer==null || renderer.handle<=0 as isize || count==0 as usize || count>1000000 as usize || count>len(input)/4 as usize || count>len(output)/4 as usize { return false }
+    unsafe { return nq_vk_compute_vec4(renderer.handle,shader,&input[0],count,&output[0])==0 as isize }
+}
+export function renderClockNs(): u64 {
+    unsafe { return nq_vk_clock_ns() }
+}

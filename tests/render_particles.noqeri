@@ -1,0 +1,29 @@
+import "../src/render/particles.noqeri"
+import "../src/render/vulkan.noqeri"
+function verifyParticles(): int {
+    let renderer: VulkanRenderer
+    if !renderVkOpen(&renderer,16 as usize,16 as usize,3 as usize,"build/mesh_vertex.spv","build/red_fragment.spv","build/green_fragment.spv") { return 1 }
+    let source: [float; 260]
+    let dest: [float; 261]
+    let input: []float=slice(source,260)
+    let output: []float=slice(dest,261)
+    output[260]=123.0
+    let i: usize=0 as usize
+    while i<65 as usize {
+        let at: usize=i*4 as usize
+        input[at]=i as float input[at+1 as usize]=2.0 input[at+2 as usize]=6.0 input[at+3 as usize]=12.0
+        i=i+1 as usize
+    }
+    if !renderParticleStep(&renderer,"build/particle_compute.spv",input,output,65 as usize) { renderVkClose(&renderer) return 2 }
+    i=0 as usize
+    while i<65 as usize {
+        let at: usize=i*4 as usize
+        let x: float=output[at]-i as float
+        if !(x>0.09999 && x<0.10001 && output[at+1 as usize]>2.19999 && output[at+1 as usize]<2.20001 && output[at+2 as usize]==6.0 && output[at+3 as usize]>11.83649 && output[at+3 as usize]<11.83651) { renderVkClose(&renderer) return 3 }
+        i=i+1 as usize
+    }
+    if output[260]!=123.0 || renderParticleStep(&renderer,"build/particle_compute.spv",input,output,66 as usize) { renderVkClose(&renderer) return 4 }
+    if !renderVkClose(&renderer) { return 5 }
+    return 0
+}
+print(verifyParticles())

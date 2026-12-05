@@ -1,0 +1,30 @@
+import "../src/render/vulkan.noqeri"
+import "../src/render/particles.noqeri"
+// Reports native device class and wall-clock submission+readback timing.
+// Warmup 20, measured 120 frames at 512x512. Not GPU timestamp timing.
+function bench(): int {
+    let r: VulkanRenderer
+    if !renderVkOpen(&r,512 as usize,512 as usize,6 as usize,"build/mesh_vertex.spv","build/red_fragment.spv","build/green_fragment.spv") { return 1 }
+    let framebuffer: [u32; 262144]
+    let data: [float; 24]=[-1.0,-1.0,0.5,1.0,1.0,-1.0,0.5,1.0,-1.0,1.0,0.5,1.0,-1.0,1.0,0.5,1.0,1.0,-1.0,0.5,1.0,1.0,1.0,0.5,1.0]
+    let pixels: []u32=slice(framebuffer,262144)
+    let clip: []float=slice(data,24)
+    let i: int=0
+    while i<20 {
+        if !renderVkDraw(&r,clip,6 as usize,6 as usize,pixels) { renderVkClose(&r) return 2 }
+        i=i+1
+    }
+    let start: u64=renderClockNs()
+    i=0
+    while i<120 {
+        if !renderVkDraw(&r,clip,6 as usize,6 as usize,pixels) { renderVkClose(&r) return 3 }
+        i=i+1
+    }
+    let end: u64=renderClockNs()
+    if end<=start || pixels[131328]!=4294901760 as u32 { renderVkClose(&r) return 4 }
+    print(renderVkDeviceType(&r))
+    print((end-start)/120 as u64)
+    if !renderVkClose(&r) { return 5 }
+    return 0
+}
+print(bench())
