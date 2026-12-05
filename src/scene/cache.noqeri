@@ -1,0 +1,41 @@
+module noeengine.scene.cache
+import "hierarchy.noqeri"
+import "../ecs/world.noqeri"
+
+// Frame snapshot cache. Refresh after mutations, before readers; no mutation
+// may occur during refresh/read. Caller supplies equally sized storage.
+record CachedTransform {
+    id: u64
+    matrix: SceneTransform
+}
+export function sceneCacheRefresh(slots: []EntitySlot, cache: []CachedTransform): bool {
+    if len(cache) != len(slots) { return false }
+    let i: usize = 0 as usize
+    while i < len(cache) {
+        cache[i].id = 0 as u64
+        i = i + 1 as usize
+    }
+    i = 0 as usize
+    while i < len(slots) {
+        let id: u64 = ecsIdAt(slots,i)
+        if id != 0 as u64 {
+            let m: SceneTransform
+            if !sceneWorld(slots,id,&m) {
+                let j: usize = 0 as usize
+                while j < len(cache) { cache[j].id = 0 as u64 j = j + 1 as usize }
+                return false
+            }
+            cache[i].matrix = m
+            cache[i].id = id
+        }
+        i = i + 1 as usize
+    }
+    return true
+}
+export function sceneCacheGet(slots: []EntitySlot, cache: []CachedTransform, id: u64, out: *SceneTransform): bool {
+    if out == null || len(cache) != len(slots) { return false }
+    let i: usize = ecsIndex(slots,id)
+    if i == len(slots) || cache[i].id != id { return false }
+    *out = cache[i].matrix
+    return true
+}

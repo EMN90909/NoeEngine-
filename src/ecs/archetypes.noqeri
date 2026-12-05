@@ -1,0 +1,39 @@
+module noeengine.ecs.archetypes
+import "world.noqeri"
+// Rebuilt grouped query index, not an archetype-owned component store.
+record ArchetypeRow {
+    mask: u64
+    id: u64
+}
+export function archetypeBuild(slots: []EntitySlot, rows: []ArchetypeRow): usize {
+    let count: usize = ecsCount(slots)
+    if len(rows) < count { return len(slots)+1 as usize }
+    let n: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        if slots[i].alive {
+            let mask: u64 = slots[i].mask
+            let id: u64 = ecsIdAt(slots,i)
+            let j: usize = n
+            while j > 0 as usize && rows[j-1 as usize].mask > mask {
+                rows[j].mask = rows[j-1 as usize].mask
+                rows[j].id = rows[j-1 as usize].id
+                j = j-1 as usize
+            }
+            rows[j].mask = mask
+            rows[j].id = id
+            n = n+1 as usize
+        }
+        i = i+1 as usize
+    }
+    return n
+}
+export function archetypeNext(rows: []ArchetypeRow,count: usize,start: usize,required: u64,excluded: u64): usize {
+    if count > len(rows) { return len(rows) }
+    let i: usize = start
+    while i < count {
+        if (rows[i].mask & required) == required && (rows[i].mask & excluded) == 0 as u64 { return i }
+        i = i+1 as usize
+    }
+    return count
+}

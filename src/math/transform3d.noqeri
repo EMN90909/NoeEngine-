@@ -1,0 +1,82 @@
+module noeengine.math.transform3d
+record EngineQuat {
+    x: float
+    y: float
+    z: float
+    w: float
+}
+record EngineVec3 {
+    x: float
+    y: float
+    z: float
+}
+record EngineTransform3 {
+    position: EngineVec3
+    rotation: EngineQuat
+    scale: EngineVec3
+}
+export function quatIdentity(out: *EngineQuat): void {
+    out.x = 0.0
+    out.y = 0.0
+    out.z = 0.0
+    out.w = 1.0
+}
+// Normalize via bounded Newton iteration on a rescaled squared norm.
+export function quatNormalize(q: *EngineQuat): bool {
+    let m: float = 0.0
+    if q.x > m { m = q.x }
+    if -q.x > m { m = -q.x }
+    if q.y > m { m = q.y }
+    if -q.y > m { m = -q.y }
+    if q.z > m { m = q.z }
+    if -q.z > m { m = -q.z }
+    if q.w > m { m = q.w }
+    if -q.w > m { m = -q.w }
+    if !(m > 0.000000000001 && m < 1000000000000.0) { return false }
+    let x: float = q.x/m
+    let y: float = q.y/m
+    let z: float = q.z/m
+    let w: float = q.w/m
+    let n: float = x*x+y*y+z*z+w*w
+    if !(n >= 1.0 && n <= 4.000000000001) { return false }
+    let s: float = 2.0
+    let i: int = 0
+    while i < 8 { s = (s+n/s)*0.5 i = i+1 }
+    q.x = x/s
+    q.y = y/s
+    q.z = z/s
+    q.w = w/s
+    return true
+}
+export function quatMultiply(a: *EngineQuat,b: *EngineQuat,out: *EngineQuat): void {
+    let x: float = a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y
+    let y: float = a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x
+    let z: float = a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w
+    let w: float = a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z
+    out.x = x
+    out.y = y
+    out.z = z
+    out.w = w
+}
+// Unit quaternion required; computes q*v*q^-1.
+export function quatRotate(q: *EngineQuat,v: *EngineVec3,out: *EngineVec3): void {
+    let tx: float = 2.0*(q.y*v.z-q.z*v.y)
+    let ty: float = 2.0*(q.z*v.x-q.x*v.z)
+    let tz: float = 2.0*(q.x*v.y-q.y*v.x)
+    let x: float = v.x+q.w*tx+q.y*tz-q.z*ty
+    let y: float = v.y+q.w*ty+q.z*tx-q.x*tz
+    let z: float = v.z+q.w*tz+q.x*ty-q.y*tx
+    out.x = x
+    out.y = y
+    out.z = z
+}
+export function transform3Point(t: *EngineTransform3,v: *EngineVec3,out: *EngineVec3): void {
+    let scaled: EngineVec3
+    scaled.x = v.x*t.scale.x
+    scaled.y = v.y*t.scale.y
+    scaled.z = v.z*t.scale.z
+    quatRotate(&t.rotation,&scaled,out)
+    out.x = out.x+t.position.x
+    out.y = out.y+t.position.y
+    out.z = out.z+t.position.z
+}

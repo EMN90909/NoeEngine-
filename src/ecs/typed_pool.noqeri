@@ -1,0 +1,56 @@
+module noeengine.ecs.typed_pool
+import "world.noqeri"
+// Noqeri SDK native map ABI: heap-backed, integer-keyed, Copy-value storage.
+// Separate typed pools own their handles. Use only trivial Copy payloads.
+extern function nq_value_map_new_copy(keyWidth: usize,keyAlignment: usize,valueWidth: usize,valueAlignment: usize): isize
+extern function nq_value_map_put(handle: isize,key: *u8,value: *u8): isize
+extern function nq_value_map_get(handle: isize,key: *u8,value: *u8): isize
+extern function nq_value_map_remove(handle: isize,key: *u8): isize
+extern function nq_value_map_close(handle: isize): isize
+record ComponentPool<T> {
+    handle: isize
+    tag: u64
+}
+export function componentOpen<T: Copy>(sample: T,tag: u64,out: *ComponentPool<T>): bool {
+    if out == null || tag < 8 as u64 || (tag & (tag-1 as u64)) != 0 as u64 { return false }
+    let key: u64 = 0 as u64
+    let handle: isize = nq_value_map_new_copy(sizeOf(key),alignOf(key),sizeOf(sample),alignOf(sample))
+    if handle <= 0 as isize { return false }
+    out.handle = handle
+    out.tag = tag
+    return true
+}
+export function componentPut<T: Copy>(pool: *ComponentPool<T>,slots: []EntitySlot,id: u64,value: T): bool {
+    if pool == null || pool.handle <= 0 as isize || !ecsAlive(slots,id) { return false }
+    let key: u64 = id
+    let result: isize = -1 as isize
+    unsafe { result = nq_value_map_put(pool.handle,(&key) as *u8,(&value) as *u8) }
+    if result < 0 as isize { return false }
+    return ecsTagsAdd(slots,id,pool.tag)
+}
+export function componentGet<T: Copy>(pool: *ComponentPool<T>,slots: []EntitySlot,id: u64,out: *T): bool {
+    if pool == null || out == null || pool.handle <= 0 as isize || !ecsHas(slots,id,pool.tag) { return false }
+    let key: u64 = id
+    unsafe { return nq_value_map_get(pool.handle,(&key) as *u8,out as *u8) >= 0 as isize }
+}
+export function componentRemove<T>(pool: *ComponentPool<T>,slots: []EntitySlot,id: u64): bool {
+    if pool == null || pool.handle <= 0 as isize { return false }
+    let key: u64 = id
+    let result: isize = -1 as isize
+    unsafe { result = nq_value_map_remove(pool.handle,(&key) as *u8) }
+    if result < 0 as isize { return false }
+    if ecsAlive(slots,id) { return ecsRemove(slots,id,pool.tag) }
+    return true
+}
+// Clear this pool's tag from live entities only after successful close.
+export function componentClose<T>(pool: *ComponentPool<T>,slots: []EntitySlot): bool {
+    if pool == null || pool.handle <= 0 as isize { return false }
+    if nq_value_map_close(pool.handle) < 0 as isize { return false }
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        if slots[i].alive { slots[i].mask = slots[i].mask & ~pool.tag }
+        i = i+1 as usize
+    }
+    pool.handle = 0 as isize
+    return true
+}

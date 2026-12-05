@@ -92,3 +92,25 @@ export function sceneWorld(slots: []EntitySlot, id: u64, out: *SceneTransform): 
     out.y = y
     return true
 }
+
+ // Preserve the complete affine world matrix, including shear.
+export function sceneReparentKeepWorld(slots: []EntitySlot, child: u64, parent: u64): bool {
+    let old: SceneTransform
+    if !sceneWorld(slots, child, &old) { return false }
+    let p: SceneTransform
+    p.a = 1.0
+    p.d = 1.0
+    if parent != 0 as u64 {
+        if !sceneWorld(slots, parent, &p) { return false }
+    }
+    let det: float = p.a * p.d - p.b * p.c
+    if !(det > 0.000000000001 || det < -0.000000000001) { return false }
+    let a: float = (p.d * old.a - p.c * old.b) / det
+    let b: float = (p.a * old.b - p.b * old.a) / det
+    let c: float = (p.d * old.c - p.c * old.d) / det
+    let d: float = (p.a * old.d - p.b * old.c) / det
+    let x: float = (p.d * (old.x - p.x) - p.c * (old.y - p.y)) / det
+    let y: float = (p.a * (old.y - p.y) - p.b * (old.x - p.x)) / det
+    if !sceneReparent(slots, child, parent) { return false }
+    return sceneLocal(slots, child, a,b,c,d,x,y)
+}
