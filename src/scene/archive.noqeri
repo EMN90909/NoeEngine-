@@ -1,6 +1,7 @@
 module noeengine.scene.archive
 import "../ecs/world.noqeri"
 import "scene3d.noqeri"
+import "hierarchy.noqeri"
 import "../math/affine3d.noqeri"
 
 extern function nq_host_read_bytes(path: string,data: *u8,capacity: usize): isize
@@ -8,9 +9,9 @@ extern function nq_host_replace_bytes(path: string,staging: string,data: *u8,len
 
 // NSE1, canonical little-endian u64 words. Header = magic/version/count/
 // payload count; node = parent ordinal (0=root, otherwise one-based), 12
-// binary64 affine coefficients; payload = node ordinal, schema, length, bytes.
+// binary64 affine coefficients, 2D affine/velocity/sprite/tag state; payload = node ordinal, schema, length, bytes.
 export function archiveHeader(): usize { return 32 as usize }
-export function archiveNodeSize(): usize { return 104 as usize }
+export function archiveNodeSize(): usize { return 184 as usize }
 export function archivePutU64(data: []u8,at: usize,value: u64): bool {
     if at > len(data) || len(data)-at < 8 as usize { return false }
     let v: u64 = value
@@ -59,10 +60,10 @@ export function archiveGetI64(data: []u8,at: usize): i64 {
 }
 export function archiveCount(data: []u8): usize { return archiveGetU64(data,16 as usize) as usize }
 export function archivePayloadCount(data: []u8): usize { return archiveGetU64(data,24 as usize) as usize }
-function archiveNodeEnd(n: usize): usize { return 32 as usize+n*104 as usize }
+function archiveNodeEnd(n: usize): usize { return 32 as usize+n*184 as usize }
 function archiveStart(data: []u8,n: usize): bool {
     if n > 100000 as usize || archiveNodeEnd(n) > len(data) { return false }
-    archivePutU64(data,0 as usize,1314080049 as u64)
+    archivePutU64(data,0 as usize,826626894 as u64)
     archivePutU64(data,8 as usize,1 as u64)
     archivePutU64(data,16 as usize,n as u64)
     archivePutU64(data,24 as usize,0 as u64)
@@ -112,9 +113,19 @@ export function archiveEncode3(slots: []EntitySlot,nodes: []Scene3Node,ids: []u6
             j = j+1 as usize
         }
         if parent != 0 as u64 && ordinal == 0 as usize { return 0 as usize }
-        let at: usize = 32 as usize+i*104 as usize
+        let at: usize = 32 as usize+i*184 as usize
         archivePutU64(out,at,ordinal as u64)
         archiveMatrixWrite(out,at+8 as usize,&nodes[s].local)
+        archivePutU64(out,at+104 as usize,slots[s].mask)
+        archivePutFloat(out,at+112 as usize,slots[s].a)
+        archivePutFloat(out,at+120 as usize,slots[s].b)
+        archivePutFloat(out,at+128 as usize,slots[s].c)
+        archivePutFloat(out,at+136 as usize,slots[s].d)
+        archivePutFloat(out,at+144 as usize,slots[s].x)
+        archivePutFloat(out,at+152 as usize,slots[s].y)
+        archivePutFloat(out,at+160 as usize,slots[s].vx)
+        archivePutFloat(out,at+168 as usize,slots[s].vy)
+        archivePutU64(out,at+176 as usize,slots[s].sprite as u64)
         i = i+1 as usize
     }
     return archiveNodeEnd(len(ids))
@@ -122,7 +133,7 @@ export function archiveEncode3(slots: []EntitySlot,nodes: []Scene3Node,ids: []u6
 // Exact-length validation, bounded counts and canonical parent-first DAG.
 // Custom entries are opaque schema-tagged byte strings, no object pointers.
 export function archiveValidate(data: []u8): bool {
-    if len(data) < 32 as usize || archiveGetU64(data,0 as usize) != 1314080049 as u64 || archiveGetU64(data,8 as usize) != 1 as u64 { return false }
+    if len(data) < 32 as usize || archiveGetU64(data,0 as usize) != 826626894 as u64 || archiveGetU64(data,8 as usize) != 1 as u64 { return false }
     let n64: u64 = archiveGetU64(data,16 as usize)
     let p64: u64 = archiveGetU64(data,24 as usize)
     if n64 > 100000 as u64 || p64 > 100000 as u64 { return false }
@@ -132,7 +143,8 @@ export function archiveValidate(data: []u8): bool {
     if pos > len(data) { return false }
     let i: usize = 0 as usize
     while i < n {
-        if archiveGetU64(data,32 as usize+i*104 as usize) > i as u64 { return false }
+        let at: usize = 32 as usize+i*184 as usize
+        if archiveGetU64(data,at) > i as u64 || archiveGetU64(data,at+104 as usize)%2 as u64 != 1 as u64 || archiveGetU64(data,at+176 as usize) > 4294967295 as u64 { return false }
         i = i+1 as usize
     }
     i = 0 as usize
@@ -210,10 +222,10 @@ export function archiveCompose(base: []u8,nested: []u8,parent: usize,out: []u8):
     while i < archiveNodeEnd(a) { out[i] = base[i] i = i+1 as usize }
     i = 0 as usize
     while i < b {
-        let src: usize = 32 as usize+i*104 as usize
-        let dst: usize = 32 as usize+(a+i)*104 as usize
+        let src: usize = 32 as usize+i*184 as usize
+        let dst: usize = 32 as usize+(a+i)*184 as usize
         let j: usize = 0 as usize
-        while j < 104 as usize { out[dst+j] = nested[src+j] j = j+1 as usize }
+        while j < 184 as usize { out[dst+j] = nested[src+j] j = j+1 as usize }
         let old: u64 = archiveGetU64(nested,src)
         if old == 0 as u64 { archivePutU64(out,dst,parent as u64) }
         else { archivePutU64(out,dst,old+a as u64) }
@@ -248,13 +260,25 @@ export function archiveInstantiate3(data: []u8,slots: []EntitySlot,nodes: []Scen
     if free < len(ids) { return false }
     i = 0 as usize
     while i < len(ids) {
-        let at: usize = 32 as usize+i*104 as usize
+        let at: usize = 32 as usize+i*184 as usize
         let id: u64 = ecsSpawn(slots)
         ids[i] = id
         if !scene3Attach(slots,nodes,id) { return false }
         let m: Affine3
         archiveMatrixRead(data,at+8 as usize,&m)
         if !scene3SetLocal(slots,nodes,id,&m) { return false }
+        let slot: usize = ecsIndex(slots,id)
+        let mask: u64 = archiveGetU64(data,at+104 as usize)
+        slots[slot].mask = mask
+        slots[slot].a = archiveGetFloat(data,at+112 as usize)
+        slots[slot].b = archiveGetFloat(data,at+120 as usize)
+        slots[slot].c = archiveGetFloat(data,at+128 as usize)
+        slots[slot].d = archiveGetFloat(data,at+136 as usize)
+        slots[slot].x = archiveGetFloat(data,at+144 as usize)
+        slots[slot].y = archiveGetFloat(data,at+152 as usize)
+        slots[slot].vx = archiveGetFloat(data,at+160 as usize)
+        slots[slot].vy = archiveGetFloat(data,at+168 as usize)
+        slots[slot].sprite = archiveGetU64(data,at+176 as usize) as u32
         let p: usize = archiveGetU64(data,at) as usize
         if p != 0 as usize {
             if !scene3Reparent(slots,nodes,id,ids[p-1 as usize],false) { return false }

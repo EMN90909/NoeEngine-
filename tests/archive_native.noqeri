@@ -17,25 +17,28 @@ function verifyArchive(): int {
     m.m03 = 0.123456789012345
     m.m13 = -9.87654321098765
     if !scene3SetLocal(slots,nodes,b,&m) || !scene3Reparent(slots,nodes,b,a,false) { return 2 }
+    if !ecsVelocity(slots,b,1.125,-3.5) || !ecsSprite(slots,b,4278255360 as u32) || !ecsTagsAdd(slots,b,16 as u64) { return 14 }
     let ids: [u64; 2] = [a,b]
     let wire: [u8; 1024]
     let bytes: []u8 = slice(wire,1024)
     let n: usize = archiveEncode3(slots,nodes,slice(ids,2),bytes)
-    if n != 240 as usize || !archiveValidate(slice(bytes,n)) { return 3 }
+    if n != 400 as usize || !archiveValidate(slice(bytes,n)) { return 3 }
     let custom: [u8; 16]
     let payload: []u8 = slice(custom,16)
     archivePutI64(payload,0 as usize,-123456789 as i64)
     archivePutFloat(payload,8 as usize,0.123456789012345)
     n = archiveAddPayload(bytes,n,2 as usize,42 as u64,payload)
-    if n != 280 as usize || archiveAddPayload(bytes,n,2 as usize,42 as u64,payload) != 0 as usize { return 4 }
+    if n != 440 as usize || archiveAddPayload(bytes,n,2 as usize,42 as u64,payload) != 0 as usize { return 4 }
     let combined: [u8; 2048]
     let dest: []u8 = slice(combined,2048)
     let total: usize = archiveCompose(slice(bytes,n),slice(bytes,n),2 as usize,dest)
-    if total != 528 as usize || !archiveValidate(slice(dest,total)) || archiveCount(dest) != 4 as usize || archivePayloadCount(dest) != 2 as usize { return 5 }
+    if total != 848 as usize || !archiveValidate(slice(dest,total)) || archiveCount(dest) != 4 as usize || archivePayloadCount(dest) != 2 as usize { return 5 }
     let fresh: [u64; 4]
     if !archiveInstantiate3(slice(dest,total),slots,nodes,slice(fresh,4)) { return 6 }
     if slots[ecsIndex(slots,fresh[2])].parent != fresh[1] || slots[ecsIndex(slots,fresh[3])].parent != fresh[2] { return 7 }
     if nodes[ecsIndex(slots,fresh[3])].local.m03 != 0.123456789012345 || nodes[ecsIndex(slots,fresh[3])].local.m13 != -9.87654321098765 { return 8 }
+    let slot: usize = ecsIndex(slots,fresh[3])
+    if slots[slot].mask != 23 as u64 || slots[slot].vx != 1.125 || slots[slot].vy != -3.5 || slots[slot].sprite != 4278255360 as u32 { return 15 }
     let restored: [u8; 16]
     let data: []u8 = slice(restored,16)
     if archiveGetPayload(slice(dest,total),4 as usize,42 as u64,data) != 16 as isize || archiveGetI64(data,0 as usize) != -123456789 as i64 || archiveGetFloat(data,8 as usize) != 0.123456789012345 { return 9 }
