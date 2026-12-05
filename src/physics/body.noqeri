@@ -1,0 +1,30 @@
+module noeengine.physics.body
+record Body2D {
+    x: float
+    y: float
+    vx: float
+    vy: float
+    halfWidth: float
+    halfHeight: float
+}
+export function bodyStep(body: *Body2D, gravity: float, dt: float): bool {
+    if body == null || !(dt > 0.0 && dt <= 0.25) { return false }
+    body.vy = body.vy + gravity * dt
+    body.x = body.x + body.vx * dt
+    body.y = body.y + body.vy * dt
+    return true
+}
+export function bodyOverlap(a: *Body2D, b: *Body2D): bool {
+    if a == null || b == null { return false }
+    if !(a.halfWidth >= 0.0 && a.halfHeight >= 0.0 && b.halfWidth >= 0.0 && b.halfHeight >= 0.0) { return false }
+    return a.x - a.halfWidth <= b.x + b.halfWidth && a.x + a.halfWidth >= b.x - b.halfWidth && a.y - a.halfHeight <= b.y + b.halfHeight && a.y + a.halfHeight >= b.y - b.halfHeight
+}
+export function bodyFloor(body: *Body2D, floor: float, bounce: float): bool {
+    if body == null || !(bounce >= 0.0 && bounce <= 1.0) || !(body.halfHeight >= 0.0) { return false }
+    if body.y + body.halfHeight > floor {
+        body.y = floor - body.halfHeight
+        if body.vy > 0.0 { body.vy = 0.0 - body.vy * bounce }
+        return true
+    }
+    return false
+}

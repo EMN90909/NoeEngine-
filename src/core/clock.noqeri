@@ -1,0 +1,12 @@
+module noeengine.core.clock
+record EngineClock {
+    remainder: u64
+}
+export function engineSteps(clock: *EngineClock, elapsed: u64): u64 {
+    if clock == null { return 0 as u64 }
+    let ns: u64 = elapsed
+    if ns > 250000000 as u64 { ns = 250000000 as u64 }
+    let total: u64 = clock.remainder % 16666667 as u64 + ns
+    clock.remainder = total % 16666667 as u64
+    return total / 16666667 as u64
+}

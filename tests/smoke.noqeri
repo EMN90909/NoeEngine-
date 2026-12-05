@@ -1,0 +1,32 @@
+module noeengine.tests.smoke
+import "../src/core/clock.noqeri"
+import "../src/physics/body.noqeri"
+import "../src/input/button.noqeri"
+import "../src/animation/curve.noqeri"
+import "../src/render/raster.noqeri"
+function main(): int {
+    let clock: EngineClock
+    clock.remainder = 0 as u64
+    if engineSteps(&clock, 33333334 as u64) != 2 as u64 { return 1 }
+    if engineSteps(&clock, 1 as u64) != 0 as u64 { return 2 }
+    let b: Body2D
+    b.x = 0.0
+    b.y = 0.0
+    b.vx = 2.0
+    b.vy = 0.0
+    b.halfWidth = 1.0
+    b.halfHeight = 1.0
+    if !bodyStep(&b, 8.0, 0.25) { return 3 }
+    if b.x != 0.5 || b.y != 0.5 { return 4 }
+    if !bodyFloor(&b, 1.0, 0.5) { return 5 }
+    if b.y != 0.0 || b.vy != -1.0 { return 6 }
+    let key: EngineButton
+    key.down = false
+    buttonFrame(&key)
+    buttonEvent(&key, true)
+    if !key.pressed || !key.down { return 7 }
+    buttonFrame(&key)
+    if key.pressed { return 8 }
+    if animationSmooth(0.5) != 0.5 { return 9 }
+    return 0
+}

@@ -1,0 +1,15 @@
+module noeengine.input.button
+record EngineButton {
+    down: bool
+    pressed: bool
+    released: bool
+}
+export function buttonFrame(b: *EngineButton): void {
+    b.pressed = false
+    b.released = false
+}
+export function buttonEvent(b: *EngineButton, down: bool): void {
+    if down && !b.down { b.pressed = true }
+    if !down && b.down { b.released = true }
+    b.down = down
+}

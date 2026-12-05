@@ -1,0 +1,11 @@
+module noeengine.animation.curve
+export function animationLerp(a: float, b: float, t: float): float {
+    if t <= 0.0 { return a }
+    if t >= 1.0 { return b }
+    return a + (b - a) * t
+}
+export function animationSmooth(t: float): float {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    return t * t * (3.0 - 2.0 * t)
+}

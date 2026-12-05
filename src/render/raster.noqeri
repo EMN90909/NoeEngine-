@@ -1,0 +1,27 @@
+module noeengine.render.raster
+export function rasterClear(pixels: []u32, color: u32): void {
+    let i: usize = 0 as usize
+    while i < len(pixels) {
+        pixels[i] = color
+        i = i + 1 as usize
+    }
+}
+export function rasterRect(pixels: []u32, width: usize, height: usize, x: usize, y: usize, w: usize, h: usize, color: u32): bool {
+    if width == 0 as usize || height == 0 as usize { return false }
+    if height > len(pixels) / width { return false }
+    if x >= width || y >= height { return true }
+    let cw: usize = w
+    let ch: usize = h
+    if cw > width - x { cw = width - x }
+    if ch > height - y { ch = height - y }
+    let row: usize = 0 as usize
+    while row < ch {
+        let col: usize = 0 as usize
+        while col < cw {
+            pixels[(y + row) * width + x + col] = color
+            col = col + 1 as usize
+        }
+        row = row + 1 as usize
+    }
+    return true
+}
