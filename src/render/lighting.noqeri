@@ -9,6 +9,10 @@ record RenderMaterial {
     roughness: float
 }
 record RenderLight {
+    // kind 0 directional, kind 1 point (world position and range).
+    kind: int
+    position: EngineVec3
+    range: float
     direction: EngineVec3
     red: float
     green: float
@@ -51,8 +55,8 @@ function lightColor(base: float,metal: float,ndotl: float,ndotv: float,ndoth: fl
 }
 // Cook-Torrance GGX, Schlick Fresnel, Smith approximation. Linear HDR
 // direct lighting; unit vectors normalized here. No indirect IBL.
-export function renderPBR(material: *RenderMaterial,normal: *EngineVec3,view: *EngineVec3,lights: []RenderLight,out: *RenderHDR): bool {
-    if material==null || normal==null || view==null || out==null || !(material.red>=0.0 && material.red<=1.0 && material.green>=0.0 && material.green<=1.0 && material.blue>=0.0 && material.blue<=1.0 && material.metallic>=0.0 && material.metallic<=1.0 && material.roughness>=0.0 && material.roughness<=1.0) { return false }
+export function renderPBRAt(material: *RenderMaterial,normal: *EngineVec3,view: *EngineVec3,position: *EngineVec3,lights: []RenderLight,firstVisibility: float,out: *RenderHDR): bool {
+    if material==null || normal==null || view==null || position==null || out==null || !(firstVisibility>=0.0 && firstVisibility<=1.0) || !(material.red>=0.0 && material.red<=1.0 && material.green>=0.0 && material.green<=1.0 && material.blue>=0.0 && material.blue<=1.0 && material.metallic>=0.0 && material.metallic<=1.0 && material.roughness>=0.0 && material.roughness<=1.0) { return false }
     let n: EngineVec3
     let v: EngineVec3
     if !lightNormalize(normal,&n) || !lightNormalize(view,&v) { return false }
@@ -64,7 +68,21 @@ export function renderPBR(material: *RenderMaterial,normal: *EngineVec3,view: *E
     let rough: float=renderMax(0.045,material.roughness)
     while i<len(lights) {
         let l: EngineVec3
-        if !lightNormalize(&lights[i].direction,&l) || !(lights[i].intensity>=0.0 && lights[i].intensity<=1000000.0 && lights[i].red>=0.0 && lights[i].red<=1.0 && lights[i].green>=0.0 && lights[i].green<=1.0 && lights[i].blue>=0.0 && lights[i].blue<=1.0) { return false }
+        if !(lights[i].intensity>=0.0 && lights[i].intensity<=1000000.0 && lights[i].red>=0.0 && lights[i].red<=1.0 && lights[i].green>=0.0 && lights[i].green<=1.0 && lights[i].blue>=0.0 && lights[i].blue<=1.0) { return false }
+        let power: float=lights[i].intensity
+        if lights[i].kind==0 {
+            if !lightNormalize(&lights[i].direction,&l) { return false }
+        } else if lights[i].kind==1 {
+            if !(lights[i].range>0.0 && lights[i].range<=1000000.0) || !renderFinite(lights[i].position.x) || !renderFinite(lights[i].position.y) || !renderFinite(lights[i].position.z) { return false }
+            let delta: EngineVec3
+            delta.x=lights[i].position.x-position.x delta.y=lights[i].position.y-position.y delta.z=lights[i].position.z-position.z
+            let dist: float=lightDot(&delta,&delta)
+            let range2: float=lights[i].range*lights[i].range
+            if dist>=range2 || !lightNormalize(&delta,&l) { i=i+1 continue }
+            let fade: float=1.0-dist/range2
+            power=power*fade*fade/renderMax(dist,0.01)
+        } else { return false }
+        if i==0 as usize { power=power*firstVisibility }
         let nl: float=renderClamp(lightDot(&n,&l),0.0,1.0)
         if nl>0.0 && nv>0.0 {
             let half: EngineVec3
@@ -73,15 +91,20 @@ export function renderPBR(material: *RenderMaterial,normal: *EngineVec3,view: *E
             if lightNormalize(&half,&hn) {
                 let nh: float=renderClamp(lightDot(&n,&hn),0.0,1.0)
                 let vh: float=renderClamp(lightDot(&v,&hn),0.0,1.0)
-                r=r+lightColor(material.red,material.metallic,nl,nv,nh,vh,rough)*lights[i].red*lights[i].intensity
-                g=g+lightColor(material.green,material.metallic,nl,nv,nh,vh,rough)*lights[i].green*lights[i].intensity
-                b=b+lightColor(material.blue,material.metallic,nl,nv,nh,vh,rough)*lights[i].blue*lights[i].intensity
+                r=r+lightColor(material.red,material.metallic,nl,nv,nh,vh,rough)*lights[i].red*power
+                g=g+lightColor(material.green,material.metallic,nl,nv,nh,vh,rough)*lights[i].green*power
+                b=b+lightColor(material.blue,material.metallic,nl,nv,nh,vh,rough)*lights[i].blue*power
             }
         }
         i=i+1 as usize
     }
     out.r=r out.g=g out.b=b
     return true
+}
+export function renderPBR(material: *RenderMaterial,normal: *EngineVec3,view: *EngineVec3,lights: []RenderLight,out: *RenderHDR): bool {
+    let position: EngineVec3
+    position.x=0.0 position.y=0.0 position.z=0.0
+    return renderPBRAt(material,normal,view,&position,lights,1.0,out)
 }
 // 3x3 PCF shadow visibility. Outside the shadow map is lit. The map is
 // generated with renderMesh using the light's camera and depth target.
@@ -124,6 +147,56 @@ export function renderToneMap(hdr: []RenderHDR,pixels: []u32,exposure: float): b
     while i<len(hdr) {
         pixels[i]=renderARGB(255 as u32,(tone(hdr[i].r*exposure)*255.0+0.5) as u32,(tone(hdr[i].g*exposure)*255.0+0.5) as u32,(tone(hdr[i].b*exposure)*255.0+0.5) as u32)
         i=i+1 as usize
+    }
+    return true
+}
+
+export function renderHDRClear(hdr: []RenderHDR,depth: []float,w: usize,h: usize): bool {
+    if !renderSurfaceValid(w,h,len(hdr)) || !renderSurfaceValid(w,h,len(depth)) { return false }
+    let i: usize=0 as usize
+    while i<w*h { hdr[i].r=0.0 hdr[i].g=0.0 hdr[i].b=0.0 depth[i]=1.0 i=i+1 as usize }
+    return true
+}
+// Bright-pass separable-equivalent 3x3 tent filter. Source and target
+// must be disjoint. HDR values stay linear until the later tone-map pass.
+export function renderBloom(source: []RenderHDR,target: []RenderHDR,w: usize,h: usize,threshold: float,strength: float): bool {
+    if !renderSurfaceValid(w,h,len(source)) || !renderSurfaceValid(w,h,len(target)) || !(threshold>=0.0 && threshold<=1000000.0 && strength>=0.0 && strength<=4.0) { return false }
+    let i: usize=0 as usize
+    while i<w*h {
+        if !(source[i].r>=0.0 && source[i].r<=100000.0 && source[i].g>=0.0 && source[i].g<=100000.0 && source[i].b>=0.0 && source[i].b<=100000.0) { return false }
+        i=i+1 as usize
+    }
+    let y: int=0
+    while y<h as int {
+        let x: int=0
+        while x<w as int {
+            let r: float=0.0
+            let g: float=0.0
+            let b: float=0.0
+            let dy: int=-1
+            while dy<=1 {
+                let dx: int=-1
+                while dx<=1 {
+                    let sx: usize=renderClamp((x+dx) as float,0.0,(w-1 as usize) as float) as usize
+                    let sy: usize=renderClamp((y+dy) as float,0.0,(h-1 as usize) as float) as usize
+                    let at: usize=sy*w+sx
+                    let weight: float=1.0
+                    if dx==0 { weight=weight*2.0 }
+                    if dy==0 { weight=weight*2.0 }
+                    r=r+renderMax(0.0,source[at].r-threshold)*weight
+                    g=g+renderMax(0.0,source[at].g-threshold)*weight
+                    b=b+renderMax(0.0,source[at].b-threshold)*weight
+                    dx=dx+1
+                }
+                dy=dy+1
+            }
+            let at: usize=y as usize*w+x as usize
+            target[at].r=source[at].r+r*strength/16.0
+            target[at].g=source[at].g+g*strength/16.0
+            target[at].b=source[at].b+b*strength/16.0
+            x=x+1
+        }
+        y=y+1
     }
     return true
 }

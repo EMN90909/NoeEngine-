@@ -1,0 +1,42 @@
+import "../src/render/forward.noqeri"
+import "../src/render/lighting.noqeri"
+import "../src/render/mesh.noqeri"
+import "../src/render/surface.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+function qualifyForward(): int {
+    let pixels: [u32; 257]
+    let d: [float; 256]
+    let hdr: [RenderHDR; 256]
+    let bloom: [RenderHDR; 256]
+    let sp: [u32; 256]
+    let sd: [float; 256]
+    pixels[256]=123 as u32
+    let m: Affine3
+    affine3Identity(&m)
+    let camera: RenderCamera
+    let lightCamera: RenderCamera
+    if !renderCameraInit(&camera,&m,false,1.0,1.0,1.0,10.0) || !renderCameraInit(&lightCamera,&m,false,1.0,1.0,1.0,10.0) { return 1 }
+    let verts: [RenderVertex; 3]
+    verts[0].x=-0.8 verts[0].y=-0.8 verts[0].z=3.0
+    verts[1].x=0.0 verts[1].y=0.8 verts[1].z=3.0
+    verts[2].x=0.8 verts[2].y=-0.8 verts[2].z=3.0
+    let idx: [u32; 3]=[0 as u32,1 as u32,2 as u32]
+    let material: RenderMaterial
+    material.red=1.0 material.roughness=0.5
+    let lamps: [RenderLight; 2]
+    lamps[0].direction.z=-1.0 lamps[0].red=1.0 lamps[0].green=1.0 lamps[0].blue=1.0 lamps[0].intensity=10.0
+    lamps[1].kind=1 lamps[1].position.z=2.0 lamps[1].range=10.0 lamps[1].red=1.0 lamps[1].green=1.0 lamps[1].blue=1.0 lamps[1].intensity=2.0
+    if !renderForwardFrame(slice(pixels,257),slice(hdr,256),slice(bloom,256),slice(d,256),16 as usize,16 as usize,slice(sp,256),slice(sd,256),16 as usize,16 as usize,slice(verts,3),slice(idx,3),&m,&camera,&lightCamera,&material,slice(lamps,2),0.001,1.0,0.5,1.0) { return 2 }
+    if !(hdr[136].r>1.0 && bloom[136].r>hdr[136].r && d[136]<1.0 && sd[136]<1.0) || pixels[136]==4278190080 as u32 || pixels[256]!=123 as u32 { return 3 }
+    // An independently rendered closer occluder blocks the first light.
+    let empty: [u32; 1]
+    m.m23=-1.0
+    if !renderClear(slice(sp,256),slice(sd,256),16 as usize,16 as usize,4278190080 as u32) || !renderMesh(slice(sp,256),slice(sd,256),16 as usize,16 as usize,slice(verts,3),slice(idx,3),&m,&lightCamera,slice(empty,1),0 as usize,0 as usize,4294967295 as u32,1 as u32,false) { return 4 }
+    let before: float=hdr[136].r
+    m.m23=0.0
+    if !renderHDRClear(slice(hdr,256),slice(d,256),16 as usize,16 as usize) || !renderLitMesh(slice(hdr,256),slice(d,256),16 as usize,16 as usize,slice(verts,3),slice(idx,3),&m,&camera,&material,slice(lamps,2),&lightCamera,slice(sd,256),16 as usize,16 as usize,0.001) { return 5 }
+    if !(hdr[136].r>0.0 && hdr[136].r<before*0.5) { return 6 }
+    return 0
+}
+print(qualifyForward())

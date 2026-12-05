@@ -1,0 +1,36 @@
+module noeengine.render.forward
+import "graph.noqeri"
+import "lighting.noqeri"
+import "mesh.noqeri"
+import "camera.noqeri"
+import "surface.noqeri"
+import "../math/affine3d.noqeri"
+// Built-in shadow -> forward HDR -> bloom -> tone-map graph. Caller owns
+// all disjoint targets; shadow pixels are a reusable scratch color target.
+// The graph is compiled before any pass executes.
+export function renderForwardFrame(pixels: []u32,hdr: []RenderHDR,bloom: []RenderHDR,depth: []float,w: usize,h: usize,shadowPixels: []u32,shadow: []float,sw: usize,sh: usize,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera,lightCamera: *RenderCamera,material: *RenderMaterial,lights: []RenderLight,bias: float,threshold: float,strength: float,exposure: float): bool {
+    if lightCamera==null || !renderSurfaceValid(w,h,len(pixels)) || len(hdr)!=w*h || len(bloom)!=w*h || !renderSurfaceValid(w,h,len(depth)) || !renderSurfaceValid(sw,sh,len(shadowPixels)) || !renderSurfaceValid(sw,sh,len(shadow)) { return false }
+    let passes: [RenderPass; 4]
+    passes[0].writes=1 as u64 passes[0].kind=1
+    passes[1].reads=1 as u64 passes[1].writes=6 as u64 passes[1].kind=2
+    passes[2].reads=2 as u64 passes[2].writes=8 as u64 passes[2].kind=3
+    passes[3].reads=8 as u64 passes[3].writes=16 as u64 passes[3].kind=4
+    let order: [usize; 4]
+    if !renderGraphCompile(slice(passes,4),0 as u64,slice(order,4)) { return false }
+    let empty: [u32; 1]
+    let i: usize=0 as usize
+    while i<4 as usize {
+        let kind: int=passes[order[i]].kind
+        if kind==1 {
+            if !renderClear(shadowPixels,shadow,sw,sh,4278190080 as u32) || !renderMesh(shadowPixels,shadow,sw,sh,vertices,indices,model,lightCamera,slice(empty,1),0 as usize,0 as usize,4294967295 as u32,1 as u32,false) { return false }
+        } else if kind==2 {
+            if !renderHDRClear(hdr,depth,w,h) || !renderLitMesh(hdr,depth,w,h,vertices,indices,model,camera,material,lights,lightCamera,shadow,sw,sh,bias) { return false }
+        } else if kind==3 {
+            if !renderBloom(hdr,bloom,w,h,threshold,strength) { return false }
+        } else if kind==4 {
+            if !renderToneMap(bloom,pixels,exposure) { return false }
+        } else { return false }
+        i=i+1 as usize
+    }
+    return true
+}

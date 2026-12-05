@@ -1,6 +1,8 @@
 module noeengine.render.mesh
 import "surface.noqeri"
 import "camera.noqeri"
+import "lighting.noqeri"
+import "../math/transform3d.noqeri"
 import "../math/affine3d.noqeri"
 import "../ecs/world.noqeri"
 import "../scene/scene3d.noqeri"
@@ -167,4 +169,137 @@ export function renderEntityMesh(slots: []EntitySlot,nodes: []Scene3Node,id: u64
     let model: Affine3
     if !scene3World(slots,nodes,id,&model) { return false }
     return renderMesh(pixels,depth,w,h,vertices,indices,&model,camera,tex,tw,th,tint,cutoff,cull)
+}
+
+function worldPosition(model: *Affine3,v: *RenderVertex,out: *EngineVec3): void {
+    out.x=model.m00*v.x+model.m01*v.y+model.m02*v.z+model.m03
+    out.y=model.m10*v.x+model.m11*v.y+model.m12*v.z+model.m13
+    out.z=model.m20*v.x+model.m21*v.y+model.m22*v.z+model.m23
+}
+// Reconstruct world position from the projected depth, without quantizing HDR.
+function pixelWorld(camera: *RenderCamera,cameraWorld: *Affine3,x: float,y: float,z: float,w: usize,h: usize,out: *EngineVec3): void {
+    let vz: float=camera.near+z*(camera.far-camera.near)
+    let scale: float=1.0
+    if camera.perspective {
+        vz=camera.near*camera.far/(camera.far-z*(camera.far-camera.near))
+        scale=vz
+    }
+    let vx: float=(x*2.0/w as float-1.0)*camera.aspect*scale/camera.focal
+    let vy: float=(1.0-y*2.0/h as float)*scale/camera.focal
+    out.x=cameraWorld.m00*vx+cameraWorld.m01*vy+cameraWorld.m02*vz+cameraWorld.m03
+    out.y=cameraWorld.m10*vx+cameraWorld.m11*vy+cameraWorld.m12*vz+cameraWorld.m13
+    out.z=cameraWorld.m20*vx+cameraWorld.m21*vy+cameraWorld.m22*vz+cameraWorld.m23
+}
+function shadowAt(position: *EngineVec3,lightCamera: *RenderCamera,shadow: []float,sw: usize,sh: usize,bias: float): float {
+    if lightCamera==null { return 1.0 }
+    let v: RenderVertex
+    v.x=position.x v.y=position.y v.z=position.z
+    let c: ClipVertex
+    if !renderProject(lightCamera,&lightCamera.view,&v,&c) || c.w<=0.0 { return 1.0 }
+    return renderShadowPCF(shadow,sw,sh,(c.x/c.w+1.0)*0.5,(1.0-c.y/c.w)*0.5,c.z/c.w,bias)
+}
+function drawLit(hdr: []RenderHDR,depth: []float,w: usize,h: usize,a: *ScreenVertex,b: *ScreenVertex,c: *ScreenVertex,normal: *EngineVec3,material: *RenderMaterial,camera: *RenderCamera,cameraWorld: *Affine3,lights: []RenderLight,lightCamera: *RenderCamera,shadow: []float,sw: usize,sh: usize,bias: float): void {
+    let area: float=edge(a,b,c.x,c.y)
+    if area==0.0 { return }
+    let bb: *ScreenVertex=b
+    let cc: *ScreenVertex=c
+    if area<0.0 { bb=c cc=b area=0.0-area }
+    let left: usize=renderClamp(renderMin(a.x,renderMin(bb.x,cc.x)),0.0,w as float) as usize
+    let right: usize=renderClamp(renderMax(a.x,renderMax(bb.x,cc.x))+1.0,0.0,w as float) as usize
+    let top: usize=renderClamp(renderMin(a.y,renderMin(bb.y,cc.y)),0.0,h as float) as usize
+    let bottom: usize=renderClamp(renderMax(a.y,renderMax(bb.y,cc.y))+1.0,0.0,h as float) as usize
+    let y: usize=top
+    while y<bottom {
+        let x: usize=left
+        while x<right {
+            let px: float=x as float+0.5
+            let py: float=y as float+0.5
+            let e0: float=edge(bb,cc,px,py)
+            let e1: float=edge(cc,a,px,py)
+            let e2: float=edge(a,bb,px,py)
+            if edgeInside(e0,topEdge(bb,cc)) && edgeInside(e1,topEdge(cc,a)) && edgeInside(e2,topEdge(a,bb)) {
+                let z: float=(a.z*e0+bb.z*e1+cc.z*e2)/area
+                let at: usize=y*w+x
+                if z<depth[at] {
+                    let pos: EngineVec3
+                    pixelWorld(camera,cameraWorld,px,py,z,w,h,&pos)
+                    let view: EngineVec3
+                    view.x=0.0-cameraWorld.m02 view.y=0.0-cameraWorld.m12 view.z=0.0-cameraWorld.m22
+                    if camera.perspective { view.x=cameraWorld.m03-pos.x view.y=cameraWorld.m13-pos.y view.z=cameraWorld.m23-pos.z }
+                    let vis: float=shadowAt(&pos,lightCamera,shadow,sw,sh,bias)
+                    let color: RenderHDR
+                    if renderPBRAt(material,normal,&view,&pos,lights,vis,&color) {
+                        hdr[at].r=renderMin(color.r,100000.0) hdr[at].g=renderMin(color.g,100000.0) hdr[at].b=renderMin(color.b,100000.0)
+                        depth[at]=z
+                    }
+                }
+            }
+            x=x+1 as usize
+        }
+        y=y+1 as usize
+    }
+}
+// Forward opaque CPU PBR with flat world-space normals, directional and
+// point lights, one light-space shadow map, perspective-correct position
+// reconstruction and unquantized HDR targets. Winding defines the normal.
+export function renderLitMesh(hdr: []RenderHDR,depth: []float,w: usize,h: usize,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera,material: *RenderMaterial,lights: []RenderLight,lightCamera: *RenderCamera,shadow: []float,sw: usize,sh: usize,bias: float): bool {
+    if model==null || camera==null || material==null || !renderSurfaceValid(w,h,len(hdr)) || !renderSurfaceValid(w,h,len(depth)) || len(indices)%3 as usize!=0 as usize || !(bias>=0.0 && bias<=1.0) { return false }
+    if lightCamera!=null && (!renderSurfaceValid(sw,sh,len(shadow)) || len(lights)==0 as usize || lights[0].kind!=0) { return false }
+    let cw: Affine3
+    if !affine3Inverse(&camera.view,&cw) { return false }
+    let mv: Affine3
+    affine3Mul(&camera.view,model,&mv)
+    let probe: ClipVertex
+    let i: usize=0 as usize
+    while i<len(indices) {
+        if indices[i] as usize>=len(vertices) || !renderProject(camera,&mv,&vertices[indices[i] as usize],&probe) { return false }
+        i=i+1 as usize
+    }
+    let check: EngineVec3
+    check.z=1.0
+    let test: RenderHDR
+    if !renderPBR(material,&check,&check,lights,&test) { return false }
+    let first: [ClipVertex; 12]
+    let second: [ClipVertex; 12]
+    let a: []ClipVertex=slice(first,12)
+    let b: []ClipVertex=slice(second,12)
+    i=0 as usize
+    while i<len(indices) {
+        let v0: EngineVec3
+        let v1: EngineVec3
+        let v2: EngineVec3
+        worldPosition(model,&vertices[indices[i] as usize],&v0)
+        worldPosition(model,&vertices[indices[i+1 as usize] as usize],&v1)
+        worldPosition(model,&vertices[indices[i+2 as usize] as usize],&v2)
+        let nx: float=v1.x-v0.x
+        let ny: float=v1.y-v0.y
+        let nz: float=v1.z-v0.z
+        let bx: float=v2.x-v0.x
+        let by: float=v2.y-v0.y
+        let bz: float=v2.z-v0.z
+        let normal: EngineVec3
+        normal.x=ny*bz-nz*by normal.y=nz*bx-nx*bz normal.z=nx*by-ny*bx
+        let j: usize=0 as usize
+        while j<3 as usize { renderProject(camera,&mv,&vertices[indices[i+j] as usize],&a[j]) j=j+1 as usize }
+        let n: usize=3 as usize
+        let plane: int=0
+        while plane<6 && n!=0 as usize {
+            n=clipPlane(a,n,b,plane)
+            j=0 as usize
+            while j<n { clipCopy(&b[j],&a[j]) j=j+1 as usize }
+            plane=plane+1
+        }
+        j=1 as usize
+        while j+1 as usize<n {
+            let p0: ScreenVertex
+            let p1: ScreenVertex
+            let p2: ScreenVertex
+            if screenFromClip(&a[0],w,h,&p0) && screenFromClip(&a[j],w,h,&p1) && screenFromClip(&a[j+1 as usize],w,h,&p2) {
+                drawLit(hdr,depth,w,h,&p0,&p1,&p2,&normal,material,camera,&cw,lights,lightCamera,shadow,sw,sh,bias)
+            }
+            j=j+1 as usize
+        }
+        i=i+3 as usize
+    }
+    return true
 }
