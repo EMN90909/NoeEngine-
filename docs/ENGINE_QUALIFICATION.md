@@ -1,13 +1,11 @@
 # Engine qualification and limits
 
-The engine has not yet passed native qualification. The original test run revealed that the pinned Noqeri frontend rejects infix bitwise operators; these were replaced with arithmetic mask helpers.
+The baseline ECS, advanced 2D scene, 3D hierarchy and hosted dynamic ECS jobs passed at commit 940903e (run 47507198082). The extended Swarm movement/batch, scene-file and custom-component round-trip tests also passed on Linux at commit f0446bc (runs 47510769587 and 47510769641). The nested prefab manifest test is in the subsequent code revision; consult the latest CI result before claiming qualification.
 
-## New implementation
+- scene3d: full affine matrices, quaternion/TRS conversion, hierarchy, dirty-subtree cache, 3D keep-world reparent and destruction wrapper. Caller-sized sidecar; use scene3 APIs for invalidation.
+- registry: growable hosted world, typed schema registration (64 components), contiguous SDK columns, migration and cleanup. SDK limits apply (one million entries or 128 MiB per list/map). Existing value updates rebuild a column; row lookup scans IDs and deletion shifts rows. Not yet integrated with the 3D sidecar.
+- Swarm: real joined worker-pool dispatch and built-in ECS dependency batches. The independent Noqeri integration branch provides one named callback per compilation; arbitrary dynamic-archetype systems are not yet scheduled through this API.
+- Persistence: canonical lossless binary64 3D/2D state, custom scalar and byte-backed component codecs, and reusable nested prefab manifest references. Caller-provided mappings and codecs are required for custom fields and entity references. This is not automatic whole-world serialization. File replacement is not fsync-durable; only Linux native execution is qualified so far.
+- Source code remains Noqeri. The compiler's C/C++ host boundary supplies threads, file access and allocations; main Noqeri branch is unchanged.
 
-- scene3d: full affine matrices with quaternion/TRS conversion, hierarchy, on-demand dirty-subtree cache, 3D keep-world reparent and destruction wrapper. The sidecar is caller-sized and must be mutated only through scene3 APIs after attachment; legacy direct ECS mutation bypasses invalidation. No recursion, clean reads use the cache.
-- registry: growable hosted world with monotonic entity IDs, centralized typed schema registration (64 components), automatically allocated archetype-owned contiguous SDK lists, migration on component addition/removal and automatic row cleanup on destruction. The mask directory is map-backed; the data columns are contiguous Copy lists. Destination insertion rolls back on allocation failure; inconsistent handles poison the world. SDK limits apply (one million entries or 128 MiB per list/map). No SDK list-set ABI exists, so replacing existing values rebuilds a column transactionally. Row lookup scans IDs; deletion shifts dense rows. This is not yet a high-performance ECS and is not yet integrated with the 3D sidecar.
-- Regression fixtures for 3D and 2048 dynamic entities have been added to CI. They are not a passing result until the workflow succeeds.
-
-## Release blockers
-
-Constant-time row lookup, in-place column updates, general-purpose Swarm dispatch with qualified callback ABI, integration of the dynamic registry with 3D scene storage, portable lossless scene file format and custom serializers/nested prefab references. The Compute runtime exposes a C parallel-for callback, but it is not in the pinned portable C backend provider registry; do not invent an extern signature or advertise working execution without qualification.
+Remaining release blockers include constant-time row lookup, in-place column updates, integration of dynamic archetype and 3D scene storage, arbitrary user-system scheduling, custom schema migration, automatic asset-catalog discovery and prefab overrides, cross-platform execution, and the broader rendering/audio/editor stack.

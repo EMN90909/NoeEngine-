@@ -1,31 +1,25 @@
 # NoeEngine
 
-Experimental game-engine foundation written in Noqeri, with no other engine implementation language.
+Native Noqeri game engine under development. All engine implementation source is Noqeri; OS services, worker threads and hosted allocations use the Noqeri SDK.
 
-## Source
-- src/core: bounded fixed-step simulation planning (16,666,667 ns).
-- src/physics: 2D body integration, AABB overlap and floor restitution.
-- src/render: caller-owned CPU framebuffer clear and clipped rectangle rendering.
-- src/input: button transitions.
-- src/animation: clamped interpolation and smoothstep.
-- src/ecs: generational entity handles, typed components, tags, queries and velocity integration.
-- src/scene: parent/child relationships, cycle rejection and 2D affine world transforms. See [ECS and scene API](docs/ECS_SCENE.md).
+## Implemented systems
 
-## Qualification
-With a compatible Noqeri SDK on PATH:
-```sh
-noqeri check tests/smoke.noqeri
-noqeri build-exe tests/smoke.noqeri build/noeengine-smoke --backend=c
-./build/noeengine-smoke
-```
-Create the build directory first. A zero exit status is required. The source is not yet compiler-qualified; raster tests are still needed. CPU rasterization is not window presentation. Native 3D, GPU, advanced ECS, audio, platform events, editor, assets and distribution are outstanding. Do not market this as production-ready.
+- Core: bounded fixed-step simulation planning.
+- Physics: 2D body integration, AABB overlap and floor restitution.
+- Rendering: caller-owned CPU framebuffer clear and clipped rectangle rendering.
+- Input and animation: button transitions, interpolation and smoothstep.
+- ECS: generational entity handles, typed components, growable dense archetype columns, migration and cleanup.
+- Scene: 2D/3D affine hierarchies, quaternion/TRS math, dirty-subtree cache, cycle prevention and keep-world reparenting.
+- Swarm: native worker-pool movement and conflict-aware built-in ECS system batches.
+- Persistence: canonical NSE1 scene archives, explicit component codecs and NPR1 nested prefab manifests.
 
-Long-term target: Noqeri-native runtime and engine code, with OS/driver access through explicitly qualified SDK interfaces.
+## Build and qualification
 
-## Advanced ECS preview
+The baseline tests use the pinned Noqeri SDK in [ECS and scene qualification](.github/workflows/ecs-scene.yml). Native Swarm and archive tests use the separate compiler integration branch pinned in [Swarm and archive qualification](.github/workflows/swarm-archive.yml). See the workflow runs for the exact revision and results. The new native bridge is not part of a published Noqeri SDK release yet.
 
-See [advanced ECS and scene features](docs/ADVANCED_ECS.md) for the implementation and current limits.
+- [ECS and scene API](docs/ECS_SCENE.md)
+- [Advanced ECS](docs/ADVANCED_ECS.md)
+- [Qualification and limitations](docs/ENGINE_QUALIFICATION.md)
+- [Swarm, scene files and prefabs](docs/SWARM_ARCHIVE.md)
 
-See [engine qualification and limits](docs/ENGINE_QUALIFICATION.md) for 3D scene and dynamic ECS integration status.
-
-See [Swarm and scene archive integration](docs/SWARM_ARCHIVE.md) for native jobs, 3D scene files and prefab composition.
+This is not yet a production-ready game engine. Window presentation, native GPU rendering, 3D graphics, audio, editor, broader platform qualification and distribution remain outstanding. CPU rasterization is not window presentation.
