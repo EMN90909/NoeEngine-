@@ -41,3 +41,11 @@ jobs:
             sdk/build/noqeri build-exe tests/advanced_scene.noqeri "build/advanced-$opt" --backend=c "-$opt"
             test "$("build/advanced-$opt")" = 0
           done
+      - name: Check 3D scene hierarchy
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk/build/noqeri check tests/scene3d.noqeri
+          test "$(sdk/build/noqeri run tests/scene3d.noqeri)" = 0
+          sdk/build/noqeri build-exe tests/scene3d.noqeri build/scene3d --backend=c -O3
+          test "$(build/scene3d)" = 0

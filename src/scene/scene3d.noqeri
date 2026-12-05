@@ -1,0 +1,130 @@
+module noeengine.scene.scene3d
+import "../ecs/world.noqeri"
+import "../math/affine3d.noqeri"
+import "../scene/hierarchy.noqeri"
+
+// Sidecar, indexed by ECS slot. All hierarchy mutations must use these APIs
+// after attaching 3D nodes. An entity's generation guards against slot reuse.
+record Scene3Node {
+    id: u64
+    local: Affine3
+    world: Affine3
+    dirty: bool
+}
+export function scene3Init(nodes: []Scene3Node): void {
+    let i: usize = 0 as usize
+    while i < len(nodes) {
+        nodes[i].id = 0 as u64
+        nodes[i].dirty = true
+        i = i+1 as usize
+    }
+}
+export function scene3Attach(slots: []EntitySlot,nodes: []Scene3Node,id: u64): bool {
+    if len(nodes) != len(slots) { return false }
+    let i: usize = ecsIndex(slots,id)
+    if i == len(slots) || nodes[i].id == id || slots[i].parent != 0 as u64 { return false }
+    affine3Identity(&nodes[i].local)
+    affine3Identity(&nodes[i].world)
+    nodes[i].id = id
+    nodes[i].dirty = true
+    return true
+}
+function scene3Index(slots: []EntitySlot,nodes: []Scene3Node,id: u64): usize {
+    if len(nodes) != len(slots) { return len(slots) }
+    let i: usize = ecsIndex(slots,id)
+    if i == len(slots) || nodes[i].id != id { return len(slots) }
+    return i
+}
+// Marks only the edited subtree. Scan is O(capacity * depth), no recursion.
+function scene3Dirty(slots: []EntitySlot,nodes: []Scene3Node,id: u64): void {
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        if slots[i].alive && nodes[i].id == ecsIdAt(slots,i) {
+            let cursor: u64 = nodes[i].id
+            let depth: usize = 0 as usize
+            while cursor != 0 as u64 && depth < len(slots) {
+                if cursor == id { nodes[i].dirty = true break }
+                let j: usize = ecsIndex(slots,cursor)
+                if j == len(slots) { break }
+                cursor = slots[j].parent
+                depth = depth+1 as usize
+            }
+        }
+        i = i+1 as usize
+    }
+}
+export function scene3SetLocal(slots: []EntitySlot,nodes: []Scene3Node,id: u64,m: *Affine3): bool {
+    let i: usize = scene3Index(slots,nodes,id)
+    if i == len(slots) || m == null { return false }
+    affine3Copy(m,&nodes[i].local)
+    scene3Dirty(slots,nodes,id)
+    return true
+}
+// Refresh an individual path from the nearest clean ancestor; then refresh
+// other dirty nodes independently. Clean world reads avoid matrix products.
+export function scene3World(slots: []EntitySlot,nodes: []Scene3Node,id: u64,out: *Affine3): bool {
+    let i: usize = scene3Index(slots,nodes,id)
+    if i == len(slots) || out == null { return false }
+    if !nodes[i].dirty { affine3Copy(&nodes[i].world,out) return true }
+    let acc: Affine3
+    affine3Identity(&acc)
+    let cursor: u64 = id
+    let depth: usize = 0 as usize
+    while cursor != 0 as u64 {
+        if depth >= len(slots) { return false }
+        let j: usize = scene3Index(slots,nodes,cursor)
+        if j == len(slots) { return false }
+        if !nodes[j].dirty {
+            affine3Mul(&nodes[j].world,&acc,&acc)
+            break
+        }
+        affine3Mul(&nodes[j].local,&acc,&acc)
+        cursor = slots[j].parent
+        depth = depth+1 as usize
+    }
+    affine3Copy(&acc,&nodes[i].world)
+    nodes[i].dirty = false
+    affine3Copy(&acc,out)
+    return true
+}
+export function scene3Refresh(slots: []EntitySlot,nodes: []Scene3Node): bool {
+    if len(slots) != len(nodes) { return false }
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        if slots[i].alive && nodes[i].id == ecsIdAt(slots,i) && nodes[i].dirty {
+            let out: Affine3
+            if !scene3World(slots,nodes,nodes[i].id,&out) { return false }
+        }
+        i = i+1 as usize
+    }
+    return true
+}
+export function scene3Reparent(slots: []EntitySlot,nodes: []Scene3Node,id: u64,parent: u64,keepWorld: bool): bool {
+    let i: usize = scene3Index(slots,nodes,id)
+    if i == len(slots) { return false }
+    if parent != 0 as u64 && scene3Index(slots,nodes,parent) == len(slots) { return false }
+    let local: Affine3
+    if keepWorld {
+        let old: Affine3
+        if !scene3World(slots,nodes,id,&old) { return false }
+        if parent == 0 as u64 { affine3Copy(&old,&local) }
+        else {
+            let p: Affine3
+            let inverse: Affine3
+            if !scene3World(slots,nodes,parent,&p) || !affine3Inverse(&p,&inverse) { return false }
+            affine3Mul(&inverse,&old,&local)
+        }
+    }
+    if !sceneReparent(slots,id,parent) { return false }
+    if keepWorld { affine3Copy(&local,&nodes[i].local) }
+    scene3Dirty(slots,nodes,id)
+    return true
+}
+export function scene3Destroy(slots: []EntitySlot,nodes: []Scene3Node,id: u64): bool {
+    let i: usize = scene3Index(slots,nodes,id)
+    if i == len(slots) { return false }
+    scene3Dirty(slots,nodes,id)
+    if !ecsDestroy(slots,id) { return false }
+    nodes[i].id = 0 as u64
+    return true
+}

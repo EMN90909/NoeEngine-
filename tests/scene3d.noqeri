@@ -1,0 +1,41 @@
+import "../src/scene/scene3d.noqeri"
+import "../src/math/affine3d.noqeri"
+import "../src/ecs/world.noqeri"
+function testScene3(): int {
+    let entities: [EntitySlot; 4]
+    let storage: [Scene3Node; 4]
+    let slots: []EntitySlot = slice(entities,4)
+    let nodes: []Scene3Node = slice(storage,4)
+    ecsInit(slots)
+    scene3Init(nodes)
+    let a: u64 = ecsSpawn(slots)
+    let b: u64 = ecsSpawn(slots)
+    let c: u64 = ecsSpawn(slots)
+    if !scene3Attach(slots,nodes,a) || !scene3Attach(slots,nodes,b) || !scene3Attach(slots,nodes,c) { return 1 }
+    let m: Affine3
+    affine3Identity(&m)
+    m.m00 = 2.0
+    m.m11 = 3.0
+    m.m22 = 4.0
+    m.m03 = 10.0
+    if !scene3SetLocal(slots,nodes,a,&m) { return 2 }
+    affine3Identity(&m)
+    m.m03 = 14.0
+    m.m13 = 6.0
+    m.m23 = 8.0
+    if !scene3SetLocal(slots,nodes,b,&m) || !scene3Reparent(slots,nodes,b,a,true) { return 3 }
+    if !scene3Refresh(slots,nodes) || !scene3World(slots,nodes,b,&m) { return 4 }
+    if m.m03 != 14.0 || m.m13 != 6.0 || m.m23 != 8.0 { return 5 }
+    if scene3Reparent(slots,nodes,a,b,false) { return 6 }
+    affine3Identity(&m)
+    m.m00 = 2.0
+    m.m11 = 3.0
+    m.m22 = 4.0
+    m.m03 = 20.0
+    if !scene3SetLocal(slots,nodes,a,&m) { return 7 }
+    if !nodes[ecsIndex(slots,b)].dirty || nodes[ecsIndex(slots,c)].dirty { return 8 }
+    if !scene3World(slots,nodes,b,&m) || m.m03 != 24.0 { return 9 }
+    if !scene3Reparent(slots,nodes,b,0 as u64,true) || !scene3World(slots,nodes,b,&m) || m.m03 != 24.0 { return 10 }
+    return 0
+}
+print(testScene3())
