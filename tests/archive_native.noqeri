@@ -1,0 +1,51 @@
+import "../src/scene/archive.noqeri"
+import "../src/scene/scene3d.noqeri"
+import "../src/math/affine3d.noqeri"
+import "../src/ecs/world.noqeri"
+function verifyArchive(): int {
+    let entities: [EntitySlot; 8]
+    let storage: [Scene3Node; 8]
+    let slots: []EntitySlot = slice(entities,8)
+    let nodes: []Scene3Node = slice(storage,8)
+    ecsInit(slots)
+    scene3Init(nodes)
+    let a: u64 = ecsSpawn(slots)
+    let b: u64 = ecsSpawn(slots)
+    if !scene3Attach(slots,nodes,a) || !scene3Attach(slots,nodes,b) { return 1 }
+    let m: Affine3
+    affine3Identity(&m)
+    m.m03 = 0.123456789012345
+    m.m13 = -9.87654321098765
+    if !scene3SetLocal(slots,nodes,b,&m) || !scene3Reparent(slots,nodes,b,a,false) { return 2 }
+    let ids: [u64; 2] = [a,b]
+    let wire: [u8; 1024]
+    let bytes: []u8 = slice(wire,1024)
+    let n: usize = archiveEncode3(slots,nodes,slice(ids,2),bytes)
+    if n != 240 as usize || !archiveValidate(slice(bytes,n)) { return 3 }
+    let custom: [u8; 16]
+    let payload: []u8 = slice(custom,16)
+    archivePutI64(payload,0 as usize,-123456789 as i64)
+    archivePutFloat(payload,8 as usize,0.123456789012345)
+    n = archiveAddPayload(bytes,n,2 as usize,42 as u64,payload)
+    if n != 280 as usize || archiveAddPayload(bytes,n,2 as usize,42 as u64,payload) != 0 as usize { return 4 }
+    let combined: [u8; 2048]
+    let dest: []u8 = slice(combined,2048)
+    let total: usize = archiveCompose(slice(bytes,n),slice(bytes,n),2 as usize,dest)
+    if total != 528 as usize || !archiveValidate(slice(dest,total)) || archiveCount(dest) != 4 as usize || archivePayloadCount(dest) != 2 as usize { return 5 }
+    let fresh: [u64; 4]
+    if !archiveInstantiate3(slice(dest,total),slots,nodes,slice(fresh,4)) { return 6 }
+    if slots[ecsIndex(slots,fresh[2])].parent != fresh[1] || slots[ecsIndex(slots,fresh[3])].parent != fresh[2] { return 7 }
+    if nodes[ecsIndex(slots,fresh[3])].local.m03 != 0.123456789012345 || nodes[ecsIndex(slots,fresh[3])].local.m13 != -9.87654321098765 { return 8 }
+    let restored: [u8; 16]
+    let data: []u8 = slice(restored,16)
+    if archiveGetPayload(slice(dest,total),4 as usize,42 as u64,data) != 16 as isize || archiveGetI64(data,0 as usize) != -123456789 as i64 || archiveGetFloat(data,8 as usize) != 0.123456789012345 { return 9 }
+    if !archiveSave("build/scene.nse","build/scene.nse.tmp",slice(dest,total)) { return 10 }
+    let disk: [u8; 2048]
+    let loaded: []u8 = slice(disk,2048)
+    if archiveLoad("build/scene.nse",loaded) != total as isize { return 11 }
+    let i: usize = 0 as usize
+    while i < total { if dest[i] != loaded[i] { return 12 } i = i+1 as usize }
+    if archiveValidate(slice(loaded,total-1 as usize)) { return 13 }
+    return 0
+}
+print(verifyArchive())

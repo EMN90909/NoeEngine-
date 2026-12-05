@@ -1,0 +1,277 @@
+module noeengine.scene.archive
+import "../ecs/world.noqeri"
+import "scene3d.noqeri"
+import "../math/affine3d.noqeri"
+
+extern function nq_host_read_bytes(path: string,data: *u8,capacity: usize): isize
+extern function nq_host_replace_bytes(path: string,staging: string,data: *u8,length: usize): isize
+
+// NSE1, canonical little-endian u64 words. Header = magic/version/count/
+// payload count; node = parent ordinal (0=root, otherwise one-based), 12
+// binary64 affine coefficients; payload = node ordinal, schema, length, bytes.
+export function archiveHeader(): usize { return 32 as usize }
+export function archiveNodeSize(): usize { return 104 as usize }
+export function archivePutU64(data: []u8,at: usize,value: u64): bool {
+    if at > len(data) || len(data)-at < 8 as usize { return false }
+    let v: u64 = value
+    let i: usize = 0 as usize
+    while i < 8 as usize {
+        data[at+i] = (v%256 as u64) as u8
+        v = v/256 as u64
+        i = i+1 as usize
+    }
+    return true
+}
+export function archiveGetU64(data: []u8,at: usize): u64 {
+    if at > len(data) || len(data)-at < 8 as usize { return 0 as u64 }
+    let i: usize = 8 as usize
+    let v: u64 = 0 as u64
+    while i > 0 as usize {
+        i = i-1 as usize
+        v = v*256 as u64+data[at+i] as u64
+    }
+    return v
+}
+// Bit-copy, not numeric cast: preserve full IEEE binary64, including signed zero.
+export function archivePutFloat(data: []u8,at: usize,value: float): bool {
+    let v: float = value
+    let bits: u64 = 0 as u64
+    unsafe {
+        let p: *u64 = (&v) as *u64
+        bits = p[0]
+    }
+    return archivePutU64(data,at,bits)
+}
+export function archiveGetFloat(data: []u8,at: usize): float {
+    let bits: u64 = archiveGetU64(data,at)
+    unsafe {
+        let p: *float = (&bits) as *float
+        return p[0]
+    }
+}
+export function archivePutI64(data: []u8,at: usize,value: i64): bool {
+    let v: i64 = value
+    unsafe { let p: *u64 = (&v) as *u64 return archivePutU64(data,at,p[0]) }
+}
+export function archiveGetI64(data: []u8,at: usize): i64 {
+    let v: u64 = archiveGetU64(data,at)
+    unsafe { let p: *i64 = (&v) as *i64 return p[0] }
+}
+export function archiveCount(data: []u8): usize { return archiveGetU64(data,16 as usize) as usize }
+export function archivePayloadCount(data: []u8): usize { return archiveGetU64(data,24 as usize) as usize }
+function archiveNodeEnd(n: usize): usize { return 32 as usize+n*104 as usize }
+function archiveStart(data: []u8,n: usize): bool {
+    if n > 100000 as usize || archiveNodeEnd(n) > len(data) { return false }
+    archivePutU64(data,0 as usize,1314080049 as u64)
+    archivePutU64(data,8 as usize,1 as u64)
+    archivePutU64(data,16 as usize,n as u64)
+    archivePutU64(data,24 as usize,0 as u64)
+    return true
+}
+function archiveMatrixWrite(data: []u8,at: usize,m: *Affine3): void {
+    archivePutFloat(data,at+0 as usize,m.m00)
+    archivePutFloat(data,at+8 as usize,m.m01)
+    archivePutFloat(data,at+16 as usize,m.m02)
+    archivePutFloat(data,at+24 as usize,m.m03)
+    archivePutFloat(data,at+32 as usize,m.m10)
+    archivePutFloat(data,at+40 as usize,m.m11)
+    archivePutFloat(data,at+48 as usize,m.m12)
+    archivePutFloat(data,at+56 as usize,m.m13)
+    archivePutFloat(data,at+64 as usize,m.m20)
+    archivePutFloat(data,at+72 as usize,m.m21)
+    archivePutFloat(data,at+80 as usize,m.m22)
+    archivePutFloat(data,at+88 as usize,m.m23)
+}
+function archiveMatrixRead(data: []u8,at: usize,m: *Affine3): void {
+    m.m00 = archiveGetFloat(data,at+0 as usize)
+    m.m01 = archiveGetFloat(data,at+8 as usize)
+    m.m02 = archiveGetFloat(data,at+16 as usize)
+    m.m03 = archiveGetFloat(data,at+24 as usize)
+    m.m10 = archiveGetFloat(data,at+32 as usize)
+    m.m11 = archiveGetFloat(data,at+40 as usize)
+    m.m12 = archiveGetFloat(data,at+48 as usize)
+    m.m13 = archiveGetFloat(data,at+56 as usize)
+    m.m20 = archiveGetFloat(data,at+64 as usize)
+    m.m21 = archiveGetFloat(data,at+72 as usize)
+    m.m22 = archiveGetFloat(data,at+80 as usize)
+    m.m23 = archiveGetFloat(data,at+88 as usize)
+}
+// Return used length or zero. Parent-first input may contain multiple roots.
+export function archiveEncode3(slots: []EntitySlot,nodes: []Scene3Node,ids: []u64,out: []u8): usize {
+    if len(slots) != len(nodes) || !archiveStart(out,len(ids)) { return 0 as usize }
+    let i: usize = 0 as usize
+    while i < len(ids) {
+        let s: usize = ecsIndex(slots,ids[i])
+        if s == len(slots) || nodes[s].id != ids[i] { return 0 as usize }
+        let parent: u64 = slots[s].parent
+        let ordinal: usize = 0 as usize
+        let j: usize = 0 as usize
+        while j < i {
+            if ids[j] == ids[i] { return 0 as usize }
+            if ids[j] == parent { ordinal = j+1 as usize }
+            j = j+1 as usize
+        }
+        if parent != 0 as u64 && ordinal == 0 as usize { return 0 as usize }
+        let at: usize = 32 as usize+i*104 as usize
+        archivePutU64(out,at,ordinal as u64)
+        archiveMatrixWrite(out,at+8 as usize,&nodes[s].local)
+        i = i+1 as usize
+    }
+    return archiveNodeEnd(len(ids))
+}
+// Exact-length validation, bounded counts and canonical parent-first DAG.
+// Custom entries are opaque schema-tagged byte strings, no object pointers.
+export function archiveValidate(data: []u8): bool {
+    if len(data) < 32 as usize || archiveGetU64(data,0 as usize) != 1314080049 as u64 || archiveGetU64(data,8 as usize) != 1 as u64 { return false }
+    let n64: u64 = archiveGetU64(data,16 as usize)
+    let p64: u64 = archiveGetU64(data,24 as usize)
+    if n64 > 100000 as u64 || p64 > 100000 as u64 { return false }
+    let n: usize = n64 as usize
+    let p: usize = p64 as usize
+    let pos: usize = archiveNodeEnd(n)
+    if pos > len(data) { return false }
+    let i: usize = 0 as usize
+    while i < n {
+        if archiveGetU64(data,32 as usize+i*104 as usize) > i as u64 { return false }
+        i = i+1 as usize
+    }
+    i = 0 as usize
+    while i < p {
+        if pos > len(data) || len(data)-pos < 24 as usize { return false }
+        let ordinal: u64 = archiveGetU64(data,pos)
+        let schema: u64 = archiveGetU64(data,pos+8 as usize)
+        let width: u64 = archiveGetU64(data,pos+16 as usize)
+        if ordinal == 0 as u64 || ordinal > n64 || schema == 0 as u64 || width > 65536 as u64 || width > (len(data)-pos-24 as usize) as u64 { return false }
+        // Reject duplicate schema for an entity. Bounded, but quadratic.
+        let j: usize = 0 as usize
+        let previous: usize = archiveNodeEnd(n)
+        while j < i {
+            if archiveGetU64(data,previous) == ordinal && archiveGetU64(data,previous+8 as usize) == schema { return false }
+            previous = previous+24 as usize+archiveGetU64(data,previous+16 as usize) as usize
+            j = j+1 as usize
+        }
+        pos = pos+24 as usize+width as usize
+        i = i+1 as usize
+    }
+    return pos == len(data)
+}
+// Append a custom schema payload to a valid prefix in the same output buffer.
+// Caller provides stable schema IDs and explicit lossless field encoders.
+export function archiveAddPayload(out: []u8,used: usize,ordinal: usize,schema: u64,payload: []u8): usize {
+    if used > len(out) || !archiveValidate(slice(out,used)) || ordinal == 0 as usize || ordinal > archiveCount(out) || schema == 0 as u64 || len(payload) > 65536 as usize { return 0 as usize }
+    if len(out)-used < 24 as usize || len(payload) > len(out)-used-24 as usize { return 0 as usize }
+    let p: usize = archivePayloadCount(out)
+    if p >= 100000 as usize { return 0 as usize }
+    let pos: usize = archiveNodeEnd(archiveCount(out))
+    let i: usize = 0 as usize
+    while i < p {
+        if archiveGetU64(out,pos) == ordinal as u64 && archiveGetU64(out,pos+8 as usize) == schema { return 0 as usize }
+        pos = pos+24 as usize+archiveGetU64(out,pos+16 as usize) as usize
+        i = i+1 as usize
+    }
+    archivePutU64(out,used,ordinal as u64)
+    archivePutU64(out,used+8 as usize,schema)
+    archivePutU64(out,used+16 as usize,len(payload) as u64)
+    i = 0 as usize
+    while i < len(payload) { out[used+24 as usize+i] = payload[i] i = i+1 as usize }
+    archivePutU64(out,24 as usize,(p+1 as usize) as u64)
+    return used+24 as usize+len(payload)
+}
+export function archiveGetPayload(data: []u8,ordinal: usize,schema: u64,out: []u8): isize {
+    if !archiveValidate(data) { return -1 as isize }
+    let pos: usize = archiveNodeEnd(archiveCount(data))
+    let i: usize = 0 as usize
+    while i < archivePayloadCount(data) {
+        let width: usize = archiveGetU64(data,pos+16 as usize) as usize
+        if archiveGetU64(data,pos) == ordinal as u64 && archiveGetU64(data,pos+8 as usize) == schema {
+            if width > len(out) { return -2 as isize }
+            let j: usize = 0 as usize
+            while j < width { out[j] = data[pos+24 as usize+j] j = j+1 as usize }
+            return width as isize
+        }
+        pos = pos+24 as usize+width
+        i = i+1 as usize
+    }
+    return -3 as isize
+}
+// Flatten a nested prefab under a chosen node in base. All source/destination
+// buffers must be distinct. Component entity references in opaque payloads
+// are schema-specific; codecs must store local ordinals or remap explicitly.
+export function archiveCompose(base: []u8,nested: []u8,parent: usize,out: []u8): usize {
+    if !archiveValidate(base) || !archiveValidate(nested) { return 0 as usize }
+    let a: usize = archiveCount(base)
+    let b: usize = archiveCount(nested)
+    if parent > a || a+b > 100000 as usize { return 0 as usize }
+    let ap: usize = archivePayloadCount(base)
+    let bp: usize = archivePayloadCount(nested)
+    if ap+bp > 100000 as usize || len(base) > len(out) || len(nested)-32 as usize > len(out)-len(base) { return 0 as usize }
+    if !archiveStart(out,a+b) { return 0 as usize }
+    let i: usize = 32 as usize
+    while i < archiveNodeEnd(a) { out[i] = base[i] i = i+1 as usize }
+    i = 0 as usize
+    while i < b {
+        let src: usize = 32 as usize+i*104 as usize
+        let dst: usize = 32 as usize+(a+i)*104 as usize
+        let j: usize = 0 as usize
+        while j < 104 as usize { out[dst+j] = nested[src+j] j = j+1 as usize }
+        let old: u64 = archiveGetU64(nested,src)
+        if old == 0 as u64 { archivePutU64(out,dst,parent as u64) }
+        else { archivePutU64(out,dst,old+a as u64) }
+        i = i+1 as usize
+    }
+    let used: usize = archiveNodeEnd(a+b)
+    i = archiveNodeEnd(a)
+    while i < len(base) { out[used] = base[i] used = used+1 as usize i = i+1 as usize }
+    i = archiveNodeEnd(b)
+    while i < len(nested) {
+        let width: usize = archiveGetU64(nested,i+16 as usize) as usize+24 as usize
+        let ordinal: u64 = archiveGetU64(nested,i)
+        let j: usize = 0 as usize
+        while j < width { out[used+j] = nested[i+j] j = j+1 as usize }
+        archivePutU64(out,used,ordinal+a as u64)
+        used = used+width
+        i = i+width
+    }
+    archivePutU64(out,24 as usize,(ap+bp) as u64)
+    return used
+}
+// Instantiate a validated 3D hierarchy into the caller's ECS; custom payloads
+// stay in the archive for explicit schema decoding using the returned IDs.
+export function archiveInstantiate3(data: []u8,slots: []EntitySlot,nodes: []Scene3Node,ids: []u64): bool {
+    if !archiveValidate(data) || len(slots) != len(nodes) || len(ids) != archiveCount(data) { return false }
+    let free: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < len(slots) && i < 4294967295 as usize {
+        if !slots[i].alive && slots[i].generation < 4294967295 as u64 { free = free+1 as usize }
+        i = i+1 as usize
+    }
+    if free < len(ids) { return false }
+    i = 0 as usize
+    while i < len(ids) {
+        let at: usize = 32 as usize+i*104 as usize
+        let id: u64 = ecsSpawn(slots)
+        ids[i] = id
+        if !scene3Attach(slots,nodes,id) { return false }
+        let m: Affine3
+        archiveMatrixRead(data,at+8 as usize,&m)
+        if !scene3SetLocal(slots,nodes,id,&m) { return false }
+        let p: usize = archiveGetU64(data,at) as usize
+        if p != 0 as usize {
+            if !scene3Reparent(slots,nodes,id,ids[p-1 as usize],false) { return false }
+        }
+        i = i+1 as usize
+    }
+    return true
+}
+export function archiveSave(path: string,staging: string,data: []u8): bool {
+    if !archiveValidate(data) { return false }
+    unsafe { return nq_host_replace_bytes(path,staging,&data[0],len(data)) == len(data) as isize }
+}
+export function archiveLoad(path: string,out: []u8): isize {
+    if len(out) < 32 as usize { return -1 as isize }
+    let used: isize = -1 as isize
+    unsafe { used = nq_host_read_bytes(path,&out[0],len(out)) }
+    if used < 0 as isize { return used }
+    if !archiveValidate(slice(out,used as usize)) { return -4 as isize }
+    return used
+}

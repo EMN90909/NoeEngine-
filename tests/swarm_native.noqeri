@@ -1,0 +1,29 @@
+import "../src/ecs/swarm.noqeri"
+import "../src/ecs/world.noqeri"
+function verifySwarm(): int {
+    let storage: [EntitySlot; 8192]
+    let tokens: [u64; 8192]
+    let slots: []EntitySlot = slice(storage,8192)
+    ecsInit(slots)
+    let i: usize = 0 as usize
+    while i < len(slots) {
+        slots[i].alive = true
+        slots[i].mask = 3 as u64
+        slots[i].x = i as float
+        slots[i].y = 1.0
+        slots[i].vx = 4.0
+        slots[i].vy = -8.0
+        i = i+1 as usize
+    }
+    if !ecsSwarmIntegrate(slots,0.25,8 as usize,slice(tokens,8192)) { return 1 }
+    i = 0 as usize
+    let multi: bool = false
+    while i < len(slots) {
+        if slots[i].x != i as float+1.0 || slots[i].y != -1.0 || tokens[i] == 0 as u64 { return 2 }
+        if tokens[i] != tokens[0] { multi = true }
+        i = i+1 as usize
+    }
+    if !multi { return 3 }
+    return 0
+}
+print(verifySwarm())

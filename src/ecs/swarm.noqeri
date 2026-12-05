@@ -1,0 +1,43 @@
+module noeengine.ecs.swarm
+import "world.noqeri"
+
+// Explicit joined native worker boundary. No structural changes are allowed
+// while a job is in flight; each worker owns an exclusive range of rows.
+extern function nq_swarm_dispatch(begin: usize,end: usize,grain: usize,context: *u8): isize
+extern function nq_swarm_thread_token(): u64
+record SwarmMove {
+    entities: *EntitySlot
+    tokens: *u64
+    count: usize
+    dt: float
+}
+export function nq_swarm_worker(begin: usize,end: usize,context: *u8): void {
+    unsafe {
+        let job: *SwarmMove = context as *SwarmMove
+        let entities: *EntitySlot = job.entities
+        let tokens: *u64 = job.tokens
+        let dt: float = job.dt
+        let token: u64 = nq_swarm_thread_token()
+        let i: usize = begin
+        while i < end && i < job.count {
+            if entities[i].alive && ecsMaskAnd(entities[i].mask,3 as u64) == 3 as u64 {
+                entities[i].x = entities[i].x + entities[i].vx*dt
+                entities[i].y = entities[i].y + entities[i].vy*dt
+            }
+            tokens[i] = token
+            i = i+1 as usize
+        }
+    }
+}
+export function ecsSwarmIntegrate(slots: []EntitySlot,dt: float,grain: usize,tokens: []u64): bool {
+    if !(dt >= 0.0 && dt <= 0.25) || grain == 0 as usize || len(tokens) != len(slots) { return false }
+    if len(slots) == 0 as usize { return true }
+    let job: SwarmMove
+    unsafe {
+        job.entities = &slots[0]
+        job.tokens = &tokens[0]
+        job.count = len(slots)
+        job.dt = dt
+        return nq_swarm_dispatch(0 as usize,len(slots),grain,(&job) as *u8) == 0 as isize
+    }
+}
