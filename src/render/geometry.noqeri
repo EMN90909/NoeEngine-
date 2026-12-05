@@ -64,6 +64,7 @@ export function renderSkin(vertices: []RenderVertex,weights: []SkinWeight,palett
     i=0 as usize
     while i<len(vertices) {
         let v: RenderVertex
+        v.x=0.0 v.y=0.0 v.z=0.0
         skinAccumulate(&palette[weights[i].j0],&vertices[i],weights[i].w0,&v)
         skinAccumulate(&palette[weights[i].j1],&vertices[i],weights[i].w1,&v)
         skinAccumulate(&palette[weights[i].j2],&vertices[i],weights[i].w2,&v)

@@ -42,9 +42,11 @@ function verifyAdvancedRender(): int {
     joints[1].m03=4.0
     let sw: [SkinWeight; 4]
     let i: usize=0 as usize
-    while i<4 as usize { sw[i].w0=0.5 sw[i].w1=0.5 sw[i].j1=1 as usize i=i+1 as usize }
+    while i<4 as usize { sw[i].w0=0.5 sw[i].w1=0.5 sw[i].w2=0.0 sw[i].w3=0.0 sw[i].j0=0 as usize sw[i].j1=1 as usize sw[i].j2=0 as usize sw[i].j3=0 as usize i=i+1 as usize }
     let skinned: [RenderVertex; 4]
-    if !renderSkin(slice(verts,4),slice(sw,4),slice(joints,2),slice(skinned,4)) || skinned[3].x!=4.0 || skinned[3].y!=3.0 { return 11 }
+    if !renderSkin(slice(verts,4),slice(sw,4),slice(joints,2),slice(skinned,4)) { return 11 }
+    if skinned[3].x!=4.0 { return 15 }
+    if skinned[3].y!=3.0 { return 16 }
     let mat: RenderMaterial
     mat.red=1.0 mat.roughness=0.5
     let normal: EngineVec3
