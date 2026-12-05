@@ -148,20 +148,18 @@ export function archiveValidate(data: []u8): bool {
         i = i+1 as usize
     }
     i = 0 as usize
+    let lastOrdinal: u64 = 0 as u64
+    let lastSchema: u64 = 0 as u64
     while i < p {
         if pos > len(data) || len(data)-pos < 24 as usize { return false }
         let ordinal: u64 = archiveGetU64(data,pos)
         let schema: u64 = archiveGetU64(data,pos+8 as usize)
         let width: u64 = archiveGetU64(data,pos+16 as usize)
         if ordinal == 0 as u64 || ordinal > n64 || schema == 0 as u64 || width > 65536 as u64 || width > (len(data)-pos-24 as usize) as u64 { return false }
-        // Reject duplicate schema for an entity. Bounded, but quadratic.
-        let j: usize = 0 as usize
-        let previous: usize = archiveNodeEnd(n)
-        while j < i {
-            if archiveGetU64(data,previous) == ordinal && archiveGetU64(data,previous+8 as usize) == schema { return false }
-            previous = previous+24 as usize+archiveGetU64(data,previous+16 as usize) as usize
-            j = j+1 as usize
-        }
+        // Canonical (ordinal,schema) order rejects duplicates in one pass.
+        if ordinal < lastOrdinal || (ordinal == lastOrdinal && schema <= lastSchema) { return false }
+        lastOrdinal = ordinal
+        lastSchema = schema
         pos = pos+24 as usize+width as usize
         i = i+1 as usize
     }
@@ -169,6 +167,7 @@ export function archiveValidate(data: []u8): bool {
 }
 // Append a custom schema payload to a valid prefix in the same output buffer.
 // Caller provides stable schema IDs and explicit lossless field encoders.
+// Append strictly ascending (ordinal,schema) pairs.
 export function archiveAddPayload(out: []u8,used: usize,ordinal: usize,schema: u64,payload: []u8): usize {
     if used > len(out) || !archiveValidate(slice(out,used)) || ordinal == 0 as usize || ordinal > archiveCount(out) || schema == 0 as u64 || len(payload) > 65536 as usize { return 0 as usize }
     if len(out)-used < 24 as usize || len(payload) > len(out)-used-24 as usize { return 0 as usize }
@@ -176,11 +175,15 @@ export function archiveAddPayload(out: []u8,used: usize,ordinal: usize,schema: u
     if p >= 100000 as usize { return 0 as usize }
     let pos: usize = archiveNodeEnd(archiveCount(out))
     let i: usize = 0 as usize
+    let previousOrdinal: u64 = 0 as u64
+    let previousSchema: u64 = 0 as u64
     while i < p {
-        if archiveGetU64(out,pos) == ordinal as u64 && archiveGetU64(out,pos+8 as usize) == schema { return 0 as usize }
+        previousOrdinal = archiveGetU64(out,pos)
+        previousSchema = archiveGetU64(out,pos+8 as usize)
         pos = pos+24 as usize+archiveGetU64(out,pos+16 as usize) as usize
         i = i+1 as usize
     }
+    if ordinal as u64 < previousOrdinal || (ordinal as u64 == previousOrdinal && schema <= previousSchema) { return 0 as usize }
     archivePutU64(out,used,ordinal as u64)
     archivePutU64(out,used+8 as usize,schema)
     archivePutU64(out,used+16 as usize,len(payload) as u64)

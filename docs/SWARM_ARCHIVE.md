@@ -12,7 +12,7 @@ Canonical little-endian versioned bytes: header (four u64 words), 184-byte node 
 
 archiveEncode3 takes parent-first 3D ECS IDs. archiveAddPayload adds a custom component; archiveGetPayload retrieves its exact bytes. archiveCompose appends another archive under an existing node and remaps parent/payload-owner ordinals. Repeated composition supports nesting; it is flattened, not a live asset-reference or override system. archiveInstantiate3 creates fresh IDs and restores hierarchy/matrices; caller explicitly decodes custom components. The hosted dynamic world is not automatically serialized, and 2D-only entities are not included; built-in 2D state on archived 3D entities is preserved.
 
-Limits: caller-owned buffers, 100000 nodes/payloads, 65536 bytes per component payload. Validation rejects malformed lengths, forward/cyclic parent indices and duplicate schemas. Duplicate detection is quadratic. Save uses caller-supplied unique same-directory staging path, exclusive create and rename; not crash-durable. Load refuses oversized files. No automatic component schema migrations or arbitrary asset imports.
+Limits: caller-owned buffers, 100000 nodes/payloads, 65536 bytes per component payload. Validation rejects malformed lengths, forward/cyclic parent indices and duplicate schemas. Payload records must be strictly increasing by (node ordinal, schema ID); duplicate detection and validation are linear. Append components in that canonical order. Save uses caller-supplied unique same-directory staging path, exclusive create and rename; not crash-durable. Load refuses oversized files. No automatic component schema migrations or arbitrary asset imports.
 
 Native test fixtures are qualification gates, not a claim of success until CI passes.
 
