@@ -1,0 +1,50 @@
+name: Native Swarm and scene archive qualification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [swarm_native, archive_native]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 9c6abf048891203fee06dfafd10063504bc0c461
+          path: sdk
+          persist-credentials: false
+      - name: Build pinned integration SDK
+        run: |
+          cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build sdk/build --target noqeri noqeri_compute_runtime --parallel 2
+      - name: Compile and run native tests
+        shell: bash
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          sdk/build/noqeri check "tests/$FIXTURE.noqeri" --unsafe
+          lib="$(find sdk/build -name libnoqeri_compute_runtime.a -print -quit)"
+          test -n "$lib"
+          for opt in O0 O3; do
+            sdk/build/noqeri emit-c "tests/$FIXTURE.noqeri" "build/$FIXTURE-$opt.c" --unsafe "-$opt"
+            cc -std=c11 "-$opt" -I sdk/Include -c "build/$FIXTURE-$opt.c" -o "build/$FIXTURE-$opt.o"
+            c++ "build/$FIXTURE-$opt.o" "$lib" -lm -pthread -o "build/$FIXTURE-$opt"
+            result="$("build/$FIXTURE-$opt")"
+            printf 'native %s assertion code: %s\n' "$opt" "$result"
+            test "$result" = 0
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: generated-${{ matrix.fixture }}
+          path: build/*.c
+          if-no-files-found: ignore

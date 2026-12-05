@@ -27,3 +27,5 @@ Long-term target: Noqeri-native runtime and engine code, with OS/driver access t
 See [advanced ECS and scene features](docs/ADVANCED_ECS.md) for the implementation and current limits.
 
 See [engine qualification and limits](docs/ENGINE_QUALIFICATION.md) for 3D scene and dynamic ECS integration status.
+
+See [Swarm and scene archive integration](docs/SWARM_ARCHIVE.md) for native jobs, 3D scene files and prefab composition.

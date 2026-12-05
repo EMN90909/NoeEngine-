@@ -1,0 +1,17 @@
+# Swarm and scene archive integration
+
+Engine source remains Noqeri. This native path requires Noqeri integration branch integration/noeengine-swarm-files, pinned in CI to 9c6abf048891203fee06dfafd10063504bc0c461. Compiler main remains unchanged. The SDK uses its existing native Compute worker pool; a compiler-generated callback adapter and bounded host file I/O form the native ABI boundary.
+
+## Swarm
+
+ecsSwarmIntegrate joins a native parallel-for over disjoint EntitySlot rows and writes per-row native thread tokens. The regression fixture checks all 8192 rows and requires more than one worker token. No structural changes, overlapping buffers, or concurrent caller mutation are allowed. This is a specific movement system, not a general parallel scheduler for the hosted dynamic archetype ECS. Nested/contended SDK jobs may fall back to serial execution. The compiler branch supports one named callback per compilation.
+
+## NSE1
+
+Canonical little-endian versioned bytes: header (four u64 words), node records (parent ordinal and twelve binary64 affine values), schema-tagged custom byte records (entity ordinal, stable schema, byte length, payload). No fixed-point conversion. Explicit codecs preserve float and integer fields; custom application schemas must encode their own fields and entity references rather than dumping padded/native pointer representations.
+
+archiveEncode3 takes parent-first 3D ECS IDs. archiveAddPayload adds a custom component; archiveGetPayload retrieves its exact bytes. archiveCompose appends another archive under an existing node and remaps parent/payload-owner ordinals. Repeated composition supports nesting; it is flattened, not a live asset-reference or override system. archiveInstantiate3 creates fresh IDs and restores hierarchy/matrices; caller explicitly decodes custom components. The hosted dynamic world is not automatically serialized, and 2D-only components are not included.
+
+Limits: caller-owned buffers, 100000 nodes/payloads, 65536 bytes per component payload. Validation rejects malformed lengths, forward/cyclic parent indices and duplicate schemas. Duplicate detection is quadratic. Save uses caller-supplied unique same-directory staging path, exclusive create and rename; not crash-durable. Load refuses oversized files. No automatic component schema migrations or arbitrary asset imports.
+
+Native test fixtures are qualification gates, not a claim of success until CI passes.
