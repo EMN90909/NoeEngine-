@@ -53,3 +53,14 @@ export function renderTextureDraw(r: *VulkanTextureRenderer,clip: []float,used: 
     if r==null || r.handle<=0 as isize || len(clip)==0 as usize || used>len(clip)/6 as usize || used>r.capacity || used%3 as usize!=0 as usize || !renderSurfaceValid(r.tw,r.th,len(texture)) || !renderSurfaceValid(r.width,r.height,len(pixels)) { return false }
     unsafe { return nq_vk_texture_draw(r.handle,&clip[0],used,&texture[0],len(texture),&pixels[0],len(pixels))==0 as isize }
 }
+
+extern function nq_vk_texture_uploads(handle: isize): isize
+extern function nq_vk_memory_bytes(handle: isize): isize
+export function renderTextureUploads(r: *VulkanTextureRenderer): isize {
+    if r==null || r.handle<=0 as isize { return -1 as isize }
+    unsafe { return nq_vk_texture_uploads(r.handle) }
+}
+export function renderTextureMemory(r: *VulkanTextureRenderer): isize {
+    if r==null || r.handle<=0 as isize { return -1 as isize }
+    unsafe { return nq_vk_memory_bytes(r.handle) }
+}

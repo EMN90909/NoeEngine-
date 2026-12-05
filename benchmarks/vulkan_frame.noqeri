@@ -2,6 +2,7 @@ import "../src/render/vulkan.noqeri"
 import "../src/render/particles.noqeri"
 // Reports native device class and wall-clock submission+readback timing.
 // Warmup 20, measured 120 frames at 512x512. Not GPU timestamp timing.
+extern function nq_vk_memory_bytes(handle: isize): isize
 function bench(): int {
     let r: VulkanRenderer
     if !renderVkOpen(&r,512 as usize,512 as usize,6 as usize,"build/mesh_vertex.spv","build/red_fragment.spv","build/green_fragment.spv") { return 1 }
@@ -14,16 +15,35 @@ function bench(): int {
         if !renderVkDraw(&r,clip,6 as usize,6 as usize,pixels) { renderVkClose(&r) return 2 }
         i=i+1
     }
-    let start: u64=renderClockNs()
+    let samples: [u64; 120]
+    let total: u64=0 as u64
     i=0
     while i<120 {
+        let start: u64=renderClockNs()
         if !renderVkDraw(&r,clip,6 as usize,6 as usize,pixels) { renderVkClose(&r) return 3 }
+        let end: u64=renderClockNs()
+        if end<=start { renderVkClose(&r) return 4 }
+        samples[i]=end-start
+        total=total+samples[i]
         i=i+1
     }
-    let end: u64=renderClockNs()
-    if end<=start || pixels[131328]!=4294901760 as u32 { renderVkClose(&r) return 4 }
+    if pixels[131328]!=4294901760 as u32 { renderVkClose(&r) return 4 }
+    i=1
+    while i<120 {
+        let value: u64=samples[i]
+        let j: int=i
+        while j>0 && samples[j-1]>value { samples[j]=samples[j-1] j=j-1 }
+        samples[j]=value
+        i=i+1
+    }
+    let bytes: isize=-1 as isize
+    unsafe { bytes=nq_vk_memory_bytes(r.handle) }
+    if bytes<=0 as isize { renderVkClose(&r) return 6 }
     print(renderVkDeviceType(&r))
-    print((end-start)/120 as u64)
+    print(total/120 as u64)
+    print(samples[59])
+    print(samples[113])
+    print(bytes)
     if !renderVkClose(&r) { return 5 }
     return 0
 }

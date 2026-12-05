@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          ref: 7e99ec0b7d47cdc238155c2b1a1fb9c33625a71a
           path: sdk
           persist-credentials: false
       - name: Compile portable Noqeri and translate Noqeri shaders
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          ref: 7e99ec0b7d47cdc238155c2b1a1fb9c33625a71a
           path: sdk
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          ref: 7e99ec0b7d47cdc238155c2b1a1fb9c33625a71a
           path: sdk
           persist-credentials: false
       - uses: actions/download-artifact@v4

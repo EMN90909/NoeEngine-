@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          ref: 7e99ec0b7d47cdc238155c2b1a1fb9c33625a71a
           path: sdk
           persist-credentials: false
       - name: Install Vulkan software ICD and development tools
@@ -63,11 +63,14 @@ jobs:
           c++ build/benchmark.o "$(find sdk/build -name libnoqeri_rhi_platform.a -print -quit)" "$lib" -lvulkan -lSDL2 -lm -pthread -o build/benchmark
           ./build/benchmark | tee build/benchmark.txt
           mapfile -t result < build/benchmark.txt
-          test "${#result[@]}" = 3
-          test "${result[2]}" = 0
+          test "${#result[@]}" = 6
+          test "${result[5]}" = 0
           test "${result[1]}" -gt 0
           echo "Vulkan device type: ${result[0]}"
           echo "Mean frame submission/readback ns: ${result[1]}"
+          echo "Median ns: ${result[2]}"
+          echo "P95 ns: ${result[3]}"
+          echo "Persistent Vulkan allocation bytes: ${result[4]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

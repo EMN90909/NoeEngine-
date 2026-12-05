@@ -1,0 +1,55 @@
+name: Physical GPU benchmark
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  physical:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, noeengine-gpu]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 7e99ec0b7d47cdc238155c2b1a1fb9c33625a71a
+          path: sdk
+          persist-credentials: false
+      - name: Build and record adapter evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          vulkaninfo --summary | tee build/device.txt
+          uname -a > build/host.txt
+          if command -v lspci >/dev/null; then lspci -nn >> build/host.txt; fi
+          cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_ENABLE_VULKAN_RENDER=ON
+          cmake --build sdk/build --target noqeri noqeri_vulkan_render --parallel 2
+          for shader in mesh_vertex red_fragment green_fragment; do
+            stage=fragment
+            if [[ "$shader" = *_vertex ]]; then stage=vertex; fi
+            sdk/build/noqeri shader "shaders/$shader.noqeri" "build/$shader.wgsl" "--stage=$stage"
+            cargo run --quiet --manifest-path sdk/tools/wgsl-spirv/Cargo.toml -- "$stage" "build/$shader.wgsl" "build/$shader.spv"
+            spirv-val "build/$shader.spv"
+          done
+          sdk/build/noqeri emit-c benchmarks/vulkan_frame.noqeri build/benchmark.c --unsafe -O3
+          cc -std=c11 -O3 -I sdk/Include -c build/benchmark.c -o build/benchmark.o
+          c++ build/benchmark.o "$(find sdk/build -name libnoqeri_vulkan_render.a -print -quit)" -lvulkan -lm -pthread -o build/benchmark
+          ./build/benchmark | tee build/benchmark.txt
+          mapfile -t result < build/benchmark.txt
+          test "${#result[@]}" = 6
+          test "${result[5]}" = 0
+          if [[ "${result[0]}" != 1 && "${result[0]}" != 2 ]]; then echo "Physical GPU class required"; exit 1; fi
+          echo "Device type: ${result[0]}; mean/median/p95 ns: ${result[1]}/${result[2]}/${result[3]}; persistent bytes: ${result[4]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-gpu-evidence
+          path: |
+            build/device.txt
+            build/host.txt
+            build/benchmark.txt
+          if-no-files-found: ignore

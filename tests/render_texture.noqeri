@@ -24,8 +24,11 @@ function verifyTexture(): int {
     let texture: []u32=slice(tex,4)
     if !renderTextureDraw(&renderer,clip,6 as usize,texture,pixels) { renderTextureClose(&renderer) return 4 }
     if pixels[8*32+8]!=texture[0] || pixels[8*32+24]!=texture[1] || pixels[24*32+8]!=texture[2] || pixels[24*32+24]!=texture[3] || pixels[1024]!=123 as u32 { renderTextureClose(&renderer) return 5 }
+    if renderTextureUploads(&renderer)!=1 as isize || renderTextureMemory(&renderer)<=0 as isize { renderTextureClose(&renderer) return 8 }
+    if !renderTextureDraw(&renderer,clip,6 as usize,texture,pixels) || renderTextureUploads(&renderer)!=1 as isize { renderTextureClose(&renderer) return 9 }
     texture[0]=4294967295 as u32
     if !renderTextureDraw(&renderer,clip,6 as usize,texture,pixels) || pixels[8*32+8]!=texture[0] { renderTextureClose(&renderer) return 6 }
+    if renderTextureUploads(&renderer)!=2 as isize { renderTextureClose(&renderer) return 10 }
     if !renderTextureClose(&renderer) { return 7 }
     return 0
 }

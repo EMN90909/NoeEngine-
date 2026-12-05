@@ -25,3 +25,5 @@ The baseline tests use the pinned Noqeri SDK in [ECS and scene qualification](.g
 This is not yet a production-ready game engine. Window presentation, advanced GPU graphics, audio, editor, broader platform qualification and distribution remain outstanding. CPU rasterization is not window presentation.
 
 See [rendering architecture and limitations](docs/RENDERING.md).
+
+See [advanced renderer profiles, benchmark evidence and limitations](docs/ADVANCED_RENDERING.md).
