@@ -1,0 +1,73 @@
+module noeengine.render.rhi
+import "surface.noqeri"
+import "camera.noqeri"
+import "mesh.noqeri"
+import "vulkan.noqeri"
+import "../math/affine3d.noqeri"
+// Backend 1 CPU, 2 native offscreen Vulkan, 3 D3D12, 4 Metal.
+// Unsupported backends fail closed. Caller owns framebuffer and clip scratch.
+record RenderDevice {
+    backend: int
+    width: usize
+    height: usize
+    capacity: usize
+    phase: int
+    used: usize
+    split: usize
+    second: bool
+    vk: VulkanRenderer
+}
+export function rhiOpenCPU(device: *RenderDevice,w: usize,h: usize): bool {
+    if device==null || device.backend!=0 || w==0 as usize || h==0 as usize || w>8192 as usize || h>8192 as usize { return false }
+    device.backend=1 device.width=w device.height=h device.phase=0
+    return true
+}
+export function rhiOpenGPU(device: *RenderDevice,backend: int,w: usize,h: usize,capacity: usize,vs: string,fa: string,fb: string): bool {
+    if device==null || device.backend!=0 || backend!=2 { return false }
+    if !renderVkOpen(&device.vk,w,h,capacity,vs,fa,fb) { return false }
+    device.backend=2 device.width=w device.height=h device.capacity=capacity device.phase=0
+    return true
+}
+export function rhiBegin(device: *RenderDevice,pixels: []u32,depth: []float,clip: []float): bool {
+    if device==null || device.phase!=0 || !renderSurfaceValid(device.width,device.height,len(pixels)) { return false }
+    if device.backend==1 {
+        if !renderClear(pixels,depth,device.width,device.height,4278190080 as u32) { return false }
+    } else if device.backend==2 {
+        if len(clip)/4 as usize<device.capacity { return false }
+    } else { return false }
+    device.phase=1 device.used=0 as usize device.split=0 as usize device.second=false
+    return true
+}
+// Common flat mesh contract, ordered material 0 red / material 1 green.
+// Same camera and geometry on both backends, no texture emulation.
+export function rhiDraw(device: *RenderDevice,pixels: []u32,depth: []float,clip: []float,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera,material: int): bool {
+    if device==null || device.phase!=1 || (material!=0 && material!=1) || (device.second && material==0) { return false }
+    if device.backend==1 {
+        let color: u32=4294901760 as u32
+        if material==1 { color=4278255360 as u32 }
+        let empty: [u32; 1]
+        if !renderMesh(pixels,depth,device.width,device.height,vertices,indices,model,camera,slice(empty,1),0 as usize,0 as usize,color,1 as u32,false) { return false }
+    } else if device.backend==2 {
+        if device.used>device.capacity || len(indices)>device.capacity-device.used { return false }
+        let next: isize=renderVkAppendMesh(clip,device.used,vertices,indices,model,camera)
+        if next<0 as isize { return false }
+        device.used=next as usize
+        if material==0 { device.split=device.used }
+    } else { return false }
+    if material==1 { device.second=true }
+    return true
+}
+export function rhiEnd(device: *RenderDevice,pixels: []u32,clip: []float): bool {
+    if device==null || device.phase!=1 { return false }
+    device.phase=0
+    if device.backend==1 { return true }
+    if device.backend==2 { return renderVkDraw(&device.vk,clip,device.used,device.split,pixels) }
+    return false
+}
+export function rhiClose(device: *RenderDevice): bool {
+    if device==null || device.phase!=0 { return false }
+    if device.backend==2 && !renderVkClose(&device.vk) { return false }
+    if device.backend!=1 && device.backend!=2 { return false }
+    device.backend=0
+    return true
+}

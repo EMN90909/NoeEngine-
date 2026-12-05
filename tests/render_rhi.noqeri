@@ -1,0 +1,36 @@
+import "../src/render/rhi.noqeri"
+import "../src/render/transient.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+function qualifyRHI(): int {
+    let req: [TransientRequest; 3]
+    req[0].bytes=128 as usize req[0].alignment=64 as usize req[0].last=1 as usize
+    req[1].bytes=128 as usize req[1].alignment=64 as usize req[1].first=2 as usize req[1].last=3 as usize
+    req[2].bytes=64 as usize req[2].alignment=64 as usize req[2].first=1 as usize req[2].last=2 as usize
+    let allocations: [TransientAllocation; 3]
+    let high: [usize; 1]
+    if !renderTransientPlan(slice(req,3),slice(allocations,3),192 as usize,slice(high,1)) || allocations[0].offset!=0 as usize || allocations[1].offset!=0 as usize || allocations[2].offset!=128 as usize || high[0]!=192 as usize { return 1 }
+    let device: RenderDevice
+    if rhiOpenGPU(&device,3,32 as usize,32 as usize,6 as usize,"","","") { return 2 }
+    if !rhiOpenCPU(&device,32 as usize,32 as usize) { return 3 }
+    let pixels: [u32; 1024]
+    let depth: [float; 1024]
+    let clip: [float; 24]
+    let p: []u32=slice(pixels,1024)
+    let d: []float=slice(depth,1024)
+    let c: []float=slice(clip,24)
+    let m: Affine3
+    affine3Identity(&m)
+    let cam: RenderCamera
+    if !renderCameraInit(&cam,&m,true,1.0,1.0,1.0,10.0) { return 4 }
+    let verts: [RenderVertex; 3]
+    verts[0].x=-1.0 verts[0].y=-1.0 verts[0].z=3.0
+    verts[1].x=1.0 verts[1].y=-1.0 verts[1].z=3.0
+    verts[2].y=1.0 verts[2].z=3.0
+    let idx: [u32; 3]=[0 as u32,1 as u32,2 as u32]
+    if !rhiBegin(&device,p,d,c) || rhiBegin(&device,p,d,c) || !rhiDraw(&device,p,d,c,slice(verts,3),slice(idx,3),&m,&cam,0) || !rhiEnd(&device,p,c) || p[528]!=4294901760 as u32 || !rhiClose(&device) { return 5 }
+    if !rhiOpenGPU(&device,2,32 as usize,32 as usize,6 as usize,"build/mesh_vertex.spv","build/red_fragment.spv","build/green_fragment.spv") { return 6 }
+    if !rhiBegin(&device,p,d,c) || !rhiDraw(&device,p,d,c,slice(verts,3),slice(idx,3),&m,&cam,0) || !rhiEnd(&device,p,c) || p[528]!=4294901760 as u32 || !rhiClose(&device) { return 7 }
+    return 0
+}
+print(qualifyRHI())

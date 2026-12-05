@@ -1,0 +1,50 @@
+module noeengine.render.transient
+// First-fit interval allocator for transient buffer slices. Resource lifetime
+// includes both ends; nonoverlapping intervals may reuse memory. This plans
+// arena offsets; it does not alias Vulkan device memory or issue barriers.
+record TransientRequest {
+    bytes: usize
+    alignment: usize
+    first: usize
+    last: usize
+}
+record TransientAllocation {
+    offset: usize
+    bytes: usize
+}
+export function renderTransientPlan(requests: []TransientRequest,out: []TransientAllocation,budget: usize,peak: []usize): bool {
+    if len(out)!=len(requests) || len(peak)<1 as usize || budget==0 as usize || budget>1073741824 as usize { return false }
+    let i: usize=0 as usize
+    while i<len(requests) {
+        let a: usize=requests[i].alignment
+        if a==0 as usize || a>65536 as usize || requests[i].bytes==0 as usize || requests[i].bytes>budget || requests[i].first>requests[i].last { return false }
+        let p: usize=a
+        while p>1 as usize { if p%2 as usize!=0 as usize { return false } p=p/2 as usize }
+        i=i+1 as usize
+    }
+    let high: usize=0 as usize
+    i=0 as usize
+    while i<len(requests) {
+        let a: usize=requests[i].alignment
+        let at: usize=0 as usize
+        let found: bool=false
+        while !found {
+            if at%a!=0 as usize { at=at+a-at%a }
+            if at>budget || requests[i].bytes>budget-at { return false }
+            found=true
+            let j: usize=0 as usize
+            while j<i && found {
+                if requests[j].first<=requests[i].last && requests[i].first<=requests[j].last && at<out[j].offset+out[j].bytes && out[j].offset<at+requests[i].bytes {
+                    at=out[j].offset+out[j].bytes
+                    found=false
+                }
+                j=j+1 as usize
+            }
+        }
+        out[i].offset=at out[i].bytes=requests[i].bytes
+        if at+requests[i].bytes>high { high=at+requests[i].bytes }
+        i=i+1 as usize
+    }
+    peak[0]=high
+    return true
+}

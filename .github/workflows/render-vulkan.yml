@@ -39,16 +39,18 @@ jobs:
       - name: Native rendering with pixel readback
         run: |
           set -euo pipefail
-          sdk/build/noqeri check tests/render_vulkan.noqeri --unsafe
+          for fixture in render_vulkan render_rhi; do
+            sdk/build/noqeri check "tests/$fixture.noqeri" --unsafe
           lib="$(find sdk/build -name libnoqeri_vulkan_render.a -print -quit)"
           test -n "$lib"
           for opt in O0 O3; do
-            sdk/build/noqeri emit-c tests/render_vulkan.noqeri "build/render-$opt.c" --unsafe "-$opt"
+            sdk/build/noqeri emit-c "tests/$fixture.noqeri" "build/render-$opt.c" --unsafe "-$opt"
             cc -std=c11 "-$opt" -I sdk/Include -c "build/render-$opt.c" -o "build/render-$opt.o"
             c++ "build/render-$opt.o" "$lib" -lvulkan -lm -pthread -o "build/render-$opt"
             result="$("build/render-$opt")"
             printf 'native Vulkan %s assertion code: %s\n' "$opt" "$result"
             test "$result" = 0
+          done
           done
       - uses: actions/upload-artifact@v4
         if: always()
