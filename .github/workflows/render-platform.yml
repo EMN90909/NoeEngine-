@@ -1,0 +1,103 @@
+name: Native D3D12 and Metal qualification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          path: sdk
+          persist-credentials: false
+      - name: Compile portable Noqeri and translate Noqeri shaders
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y spirv-cross spirv-tools
+          cmake -S sdk -B sdk/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build sdk/build --target noqeri --parallel 2
+          mkdir -p build bundle/d3d12/build bundle/metal/build
+          for shader in mesh_vertex red_fragment green_fragment; do
+            stage=fragment
+            short=frag
+            name=platform_red
+            entry=noe_fragment
+            if [[ "$shader" = mesh_vertex ]]; then stage=vertex; short=vert; name=platform_vertex; entry=noe_vertex; fi
+            if [[ "$shader" = green_fragment ]]; then name=platform_green; fi
+            sdk/build/noqeri shader "shaders/$shader.noqeri" "build/$shader.wgsl" "--stage=$stage"
+            cargo run --quiet --manifest-path sdk/tools/wgsl-spirv/Cargo.toml -- "$stage" "build/$shader.wgsl" "build/$shader.spv"
+            spirv-val "build/$shader.spv"
+            spirv-cross "build/$shader.spv" --hlsl --shader-model 50 --output "bundle/d3d12/build/$name.shader"
+            spirv-cross "build/$shader.spv" --msl --rename-entry-point main "$entry" "$short" --output "bundle/metal/build/$name.shader"
+          done
+          sdk/build/noqeri check tests/render_platform.noqeri --unsafe
+          sdk/build/noqeri emit-c tests/render_platform.noqeri bundle/d3d12/render.c --unsafe -O3
+          sed 's/let backend: int=3/let backend: int=4/' tests/render_platform.noqeri > tests/render_platform_metal.noqeri
+          sdk/build/noqeri check tests/render_platform_metal.noqeri --unsafe
+          sdk/build/noqeri emit-c tests/render_platform_metal.noqeri bundle/metal/render.c --unsafe -O3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-render-fixtures
+          path: bundle/
+  d3d12:
+    needs: generate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          path: sdk
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: platform-render-fixtures
+          path: bundle
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build native D3D12 adapter and Noqeri-generated C
+        shell: cmd
+        run: |
+          cd bundle\d3d12
+          cl /nologo /std:c11 /O2 /I ..\..\sdk\Include /c render.c /Forender.obj
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /I ..\..\sdk\Include /c ..\..\sdk\Runtime\native\rhi_d3d12.cpp /Forhi.obj
+          if errorlevel 1 exit /b 1
+          link /nologo render.obj rhi.obj d3d12.lib dxgi.lib d3dcompiler.lib /OUT:render.exe
+          if errorlevel 1 exit /b 1
+          render.exe > result.txt
+          if errorlevel 1 exit /b 1
+          type result.txt
+          findstr /x "0" result.txt
+  metal:
+    needs: generate
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: ca97d15f68d059fd76a2eed72713d13ad8c455eb
+          path: sdk
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: platform-render-fixtures
+          path: bundle
+      - name: Build native Metal adapter and Noqeri-generated C
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd bundle/metal
+          clang -std=c11 -O3 -I ../../sdk/Include -c render.c -o render.o
+          clang++ -std=c++17 -fobjc-arc -O3 -I ../../sdk/Include -c ../../sdk/Runtime/native/rhi_metal.mm -o rhi.o
+          clang++ render.o rhi.o -framework Metal -framework Foundation -o render
+          result="$(./render)"
+          echo "Metal assertion code: $result"
+          test "$result" = 0

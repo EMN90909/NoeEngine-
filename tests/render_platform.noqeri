@@ -1,0 +1,36 @@
+import "../src/render/rhi.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+function qualifyPlatform(): int {
+    let device: RenderDevice
+    let backend: int=3
+    if !rhiOpenGPU(&device,backend,64 as usize,64 as usize,6 as usize,"build/platform_vertex.shader","build/platform_red.shader","build/platform_green.shader") { return 1 }
+    let frame: [u32; 4097]
+    let depth: [float; 4096]
+    let geometry: [float; 24]
+    let p: []u32=slice(frame,4097)
+    let d: []float=slice(depth,4096)
+    let c: []float=slice(geometry,24)
+    p[4096]=123 as u32
+    let m: Affine3
+    affine3Identity(&m)
+    let cam: RenderCamera
+    if !renderCameraInit(&cam,&m,true,1.0,1.0,1.0,10.0) { return 2 }
+    let verts: [RenderVertex; 3]
+    verts[0].x=-1.0 verts[0].y=-1.0 verts[0].z=2.0
+    verts[1].x=1.0 verts[1].y=-1.0 verts[1].z=2.0
+    verts[2].y=1.0 verts[2].z=2.0
+    let idx: [u32; 3]=[0 as u32,1 as u32,2 as u32]
+    let i: int=0
+    while i<3 {
+        m.m23=0.0
+        if !rhiBegin(&device,p,d,c) || !rhiDraw(&device,p,d,c,slice(verts,3),slice(idx,3),&m,&cam,0) { return 3 }
+        m.m23=2.0
+        if !rhiDraw(&device,p,d,c,slice(verts,3),slice(idx,3),&m,&cam,1) || !rhiEnd(&device,p,c) { return 4 }
+        if p[2080]!=4294901760 as u32 || p[0]!=4278190080 as u32 || p[4096]!=123 as u32 { return 5 }
+        i=i+1
+    }
+    if !rhiClose(&device) { return 6 }
+    return 0
+}
+print(qualifyPlatform())

@@ -2,10 +2,12 @@ module noeengine.render.rhi
 import "surface.noqeri"
 import "camera.noqeri"
 import "mesh.noqeri"
-import "vulkan.noqeri"
 import "../math/affine3d.noqeri"
 // Backend 1 CPU, 2 native offscreen Vulkan, 3 D3D12, 4 Metal.
 // Unsupported backends fail closed. Caller owns framebuffer and clip scratch.
+extern function nq_rhi_open(backend: usize,w: usize,h: usize,cap: usize,vs: string,fa: string,fb: string): isize
+extern function nq_rhi_draw(handle: isize,clip: *float,count: usize,split: usize,pixels: *u32,capacity: usize): isize
+extern function nq_rhi_close(handle: isize): isize
 record RenderDevice {
     backend: int
     width: usize
@@ -15,7 +17,7 @@ record RenderDevice {
     used: usize
     split: usize
     second: bool
-    vk: VulkanRenderer
+    handle: isize
 }
 export function rhiOpenCPU(device: *RenderDevice,w: usize,h: usize): bool {
     if device==null || device.backend!=0 || w==0 as usize || h==0 as usize || w>8192 as usize || h>8192 as usize { return false }
@@ -23,16 +25,18 @@ export function rhiOpenCPU(device: *RenderDevice,w: usize,h: usize): bool {
     return true
 }
 export function rhiOpenGPU(device: *RenderDevice,backend: int,w: usize,h: usize,capacity: usize,vs: string,fa: string,fb: string): bool {
-    if device==null || device.backend!=0 || backend!=2 { return false }
-    if !renderVkOpen(&device.vk,w,h,capacity,vs,fa,fb) { return false }
-    device.backend=2 device.width=w device.height=h device.capacity=capacity device.phase=0
+    if device==null || device.backend!=0 || backend<2 || backend>4 || w==0 as usize || h==0 as usize || w>4096 as usize || h>4096 as usize || capacity<3 as usize || capacity>1000000 as usize { return false }
+    let handle: isize=-1 as isize
+    unsafe { handle=nq_rhi_open(backend as usize,w,h,capacity,vs,fa,fb) }
+    if handle<=0 as isize { return false }
+    device.handle=handle device.backend=backend device.width=w device.height=h device.capacity=capacity device.phase=0
     return true
 }
 export function rhiBegin(device: *RenderDevice,pixels: []u32,depth: []float,clip: []float): bool {
     if device==null || device.phase!=0 || !renderSurfaceValid(device.width,device.height,len(pixels)) { return false }
     if device.backend==1 {
         if !renderClear(pixels,depth,device.width,device.height,4278190080 as u32) { return false }
-    } else if device.backend==2 {
+    } else if device.backend>=2 && device.backend<=4 {
         if len(clip)/4 as usize<device.capacity { return false }
     } else { return false }
     device.phase=1 device.used=0 as usize device.split=0 as usize device.second=false
@@ -47,9 +51,9 @@ export function rhiDraw(device: *RenderDevice,pixels: []u32,depth: []float,clip:
         if material==1 { color=4278255360 as u32 }
         let empty: [u32; 1]
         if !renderMesh(pixels,depth,device.width,device.height,vertices,indices,model,camera,slice(empty,1),0 as usize,0 as usize,color,1 as u32,false) { return false }
-    } else if device.backend==2 {
+    } else if device.backend>=2 && device.backend<=4 {
         if device.used>device.capacity || len(indices)>device.capacity-device.used { return false }
-        let next: isize=renderVkAppendMesh(clip,device.used,vertices,indices,model,camera)
+        let next: isize=rhiAppendMesh(clip,device.used,vertices,indices,model,camera)
         if next<0 as isize { return false }
         device.used=next as usize
         if material==0 { device.split=device.used }
@@ -61,13 +65,41 @@ export function rhiEnd(device: *RenderDevice,pixels: []u32,clip: []float): bool 
     if device==null || device.phase!=1 { return false }
     device.phase=0
     if device.backend==1 { return true }
-    if device.backend==2 { return renderVkDraw(&device.vk,clip,device.used,device.split,pixels) }
+    if device.backend>=2 && device.backend<=4 {
+        if device.handle<=0 as isize || device.used>len(clip)/4 as usize || len(clip)==0 as usize || !renderSurfaceValid(device.width,device.height,len(pixels)) { return false }
+        unsafe { return nq_rhi_draw(device.handle,&clip[0],device.used,device.split,&pixels[0],len(pixels))==0 as isize }
+    }
     return false
 }
 export function rhiClose(device: *RenderDevice): bool {
     if device==null || device.phase!=0 { return false }
-    if device.backend==2 && !renderVkClose(&device.vk) { return false }
-    if device.backend!=1 && device.backend!=2 { return false }
+    if device.backend<1 || device.backend>4 { return false }
+    if device.backend>=2 {
+        let status: isize=-1 as isize
+        unsafe { status=nq_rhi_close(device.handle) }
+        if status!=0 as isize { return false }
+    }
+    device.handle=0 as isize
     device.backend=0
     return true
+}
+
+function rhiAppendMesh(out: []float,used: usize,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera): isize {
+    if model == null || camera == null || len(out)%4 as usize != 0 as usize || used > len(out)/4 as usize || len(indices)%3 as usize != 0 as usize || len(indices)>len(out)/4 as usize-used { return -1 as isize }
+    let mv: Affine3
+    affine3Mul(&camera.view,model,&mv)
+    let c: ClipVertex
+    let i: usize=0 as usize
+    while i<len(indices) {
+        if indices[i] as usize>=len(vertices) || !renderProject(camera,&mv,&vertices[indices[i] as usize],&c) { return -1 as isize }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    while i<len(indices) {
+        renderProject(camera,&mv,&vertices[indices[i] as usize],&c)
+        let at: usize=(used+i)*4 as usize
+        out[at]=c.x out[at+1 as usize]=c.y out[at+2 as usize]=c.z out[at+3 as usize]=c.w
+        i=i+1 as usize
+    }
+    return (used+len(indices)) as isize
 }
