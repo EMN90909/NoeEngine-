@@ -1,31 +1,100 @@
 module noeengine.ecs.swarm
 import "world.noqeri"
+import "scheduler.noqeri"
 
-// Explicit joined native worker boundary. No structural changes are allowed
-// while a job is in flight; each worker owns an exclusive range of rows.
+// All engine kernels are Noqeri; the SDK joins native disjoint-range work.
+// No structural mutation, overlapping workspace, or other writer during dispatch.
 extern function nq_swarm_dispatch(begin: usize,end: usize,grain: usize,context: *u8): isize
 extern function nq_swarm_thread_token(): u64
+
+// Built-in operations: 1 integrates local position from velocity, 2 applies
+// vertical acceleration, 3 writes sprite color. Access masks are derived,
+// never supplied by the caller. Parameters are validated before any writes.
+record SwarmSystem {
+    kind: int
+    dt: float
+    gravity: float
+    color: u32
+}
 record SwarmMove {
     entities: *EntitySlot
     tokens: *u64
     count: usize
     dt: float
+    systems: *SwarmSystem
+    stages: *usize
+    systemCount: usize
+    stage: usize
+    chunk: usize
+    chunks: usize
+}
+function swarmAccess(system: *SwarmSystem,out: *EcsSystemAccess): bool {
+    out.structural = false
+    if system.kind == 1 || system.kind == 2 {
+        if !(system.dt >= 0.0 && system.dt <= 0.25) { return false }
+        if system.kind == 1 {
+            out.reads = 3 as u64
+            out.writes = 1 as u64
+        } else {
+            if !(system.gravity >= -1000000000.0 && system.gravity <= 1000000000.0) { return false }
+            out.reads = 2 as u64
+            out.writes = 2 as u64
+        }
+        return true
+    }
+    if system.kind == 3 {
+        out.reads = 4 as u64
+        out.writes = 4 as u64
+        return true
+    }
+    return false
 }
 export function nq_swarm_worker(begin: usize,end: usize,context: *u8): void {
     unsafe {
         let job: *SwarmMove = context as *SwarmMove
         let entities: *EntitySlot = job.entities
         let tokens: *u64 = job.tokens
-        let dt: float = job.dt
         let token: u64 = nq_swarm_thread_token()
-        let i: usize = begin
-        while i < end && i < job.count {
-            if entities[i].alive && ecsMaskAnd(entities[i].mask,3 as u64) == 3 as u64 {
-                entities[i].x = entities[i].x + entities[i].vx*dt
-                entities[i].y = entities[i].y + entities[i].vy*dt
+        if job.systemCount == 0 as usize {
+            let i: usize = begin
+            while i < end && i < job.count {
+                if entities[i].alive && ecsMaskAnd(entities[i].mask,3 as u64) == 3 as u64 {
+                    entities[i].x = entities[i].x + entities[i].vx*job.dt
+                    entities[i].y = entities[i].y + entities[i].vy*job.dt
+                }
+                tokens[i] = token
+                i = i+1 as usize
             }
-            tokens[i] = token
-            i = i+1 as usize
+            return
+        }
+        let systems: *SwarmSystem = job.systems
+        let stages: *usize = job.stages
+        let task: usize = begin
+        while task < end {
+            let sys: usize = task/job.chunks
+            if sys < job.systemCount && stages[sys] == job.stage {
+                let part: usize = task%job.chunks
+                let i: usize = part*job.chunk
+                let stop: usize = job.count
+                if job.chunk < job.count-i { stop = i+job.chunk }
+                while i < stop {
+                    if entities[i].alive {
+                        if systems[sys].kind == 1 && ecsMaskAnd(entities[i].mask,3 as u64) == 3 as u64 {
+                            entities[i].x = entities[i].x+entities[i].vx*systems[sys].dt
+                            entities[i].y = entities[i].y+entities[i].vy*systems[sys].dt
+                        }
+                        if systems[sys].kind == 2 && ecsMaskAnd(entities[i].mask,2 as u64) != 0 as u64 {
+                            entities[i].vy = entities[i].vy+systems[sys].gravity*systems[sys].dt
+                        }
+                        if systems[sys].kind == 3 && ecsMaskAnd(entities[i].mask,4 as u64) != 0 as u64 {
+                            entities[i].sprite = systems[sys].color
+                        }
+                    }
+                    i = i+1 as usize
+                }
+                tokens[task] = token
+            }
+            task = task+1 as usize
         }
     }
 }
@@ -38,6 +107,57 @@ export function ecsSwarmIntegrate(slots: []EntitySlot,dt: float,grain: usize,tok
         job.tokens = &tokens[0]
         job.count = len(slots)
         job.dt = dt
+        job.systemCount = 0 as usize
         return nq_swarm_dispatch(0 as usize,len(slots),grain,(&job) as *u8) == 0 as isize
     }
+}
+// Token workspace contains one token per system/chunk, not per entity.
+// Zero means no such task ran. Return zero on size overflow.
+export function ecsSwarmTaskCount(count: usize,systems: usize,chunk: usize): usize {
+    if chunk == 0 as usize || count == 0 as usize || systems == 0 as usize { return 0 as usize }
+    let parts: usize = count/chunk
+    if count%chunk != 0 as usize { parts = parts+1 as usize }
+    if systems > 10000000 as usize/parts { return 0 as usize }
+    return systems*parts
+}
+// Execute all validated systems in dependency-respecting stages; independent
+// systems share a worker-pool submission. Each stage is a join barrier.
+// All inputs and workspaces must be disjoint and remain live until return.
+export function ecsSwarmRunSystems(slots: []EntitySlot,systems: []SwarmSystem,chunk: usize,access: []EcsSystemAccess,stages: []usize,tokens: []u64): bool {
+    if chunk == 0 as usize || len(access) != len(systems) || len(stages) != len(systems) { return false }
+    let tasks: usize = ecsSwarmTaskCount(len(slots),len(systems),chunk)
+    if len(slots) == 0 as usize || len(systems) == 0 as usize { return len(tokens) == 0 as usize }
+    if tasks == 0 as usize || len(tokens) != tasks { return false }
+    let i: usize = 0 as usize
+    while i < len(systems) {
+        if !swarmAccess(&systems[i],&access[i]) { return false }
+        i = i+1 as usize
+    }
+    if !ecsPlanStages(access,stages) { return false }
+    let maxStage: usize = 0 as usize
+    i = 0 as usize
+    while i < len(stages) {
+        if stages[i] > maxStage { maxStage = stages[i] }
+        i = i+1 as usize
+    }
+    i = 0 as usize
+    while i < len(tokens) { tokens[i] = 0 as u64 i = i+1 as usize }
+    let job: SwarmMove
+    unsafe {
+        job.entities = &slots[0]
+        job.tokens = &tokens[0]
+        job.count = len(slots)
+        job.systems = &systems[0]
+        job.stages = &stages[0]
+        job.systemCount = len(systems)
+        job.chunk = chunk
+        job.chunks = tasks/len(systems)
+        let stage: usize = 0 as usize
+        while stage <= maxStage {
+            job.stage = stage
+            if nq_swarm_dispatch(0 as usize,tasks,1 as usize,(&job) as *u8) != 0 as isize { return false }
+            stage = stage+1 as usize
+        }
+    }
+    return true
 }

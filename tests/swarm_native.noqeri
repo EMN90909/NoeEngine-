@@ -1,5 +1,6 @@
 import "../src/ecs/swarm.noqeri"
 import "../src/ecs/world.noqeri"
+import "../src/ecs/scheduler.noqeri"
 function verifySwarm(): int {
     let storage: [EntitySlot; 8192]
     let tokens: [u64; 8192]
@@ -24,6 +25,36 @@ function verifySwarm(): int {
         i = i+1 as usize
     }
     if !multi { return 3 }
+    let systems: [SwarmSystem; 3]
+    systems[0].kind = 2
+    systems[0].dt = 0.25
+    systems[0].gravity = 4.0
+    systems[1].kind = 3
+    systems[1].color = 4278255360 as u32
+    systems[2].kind = 1
+    systems[2].dt = 0.25
+    let accesses: [EcsSystemAccess; 3]
+    let stages: [usize; 3]
+    let taskTokens: [u64; 3072]
+    i = 0 as usize
+    while i < len(slots) {
+        slots[i].mask = 7 as u64
+        i = i+1 as usize
+    }
+    if !ecsSwarmRunSystems(slots,slice(systems,3),8 as usize,slice(accesses,3),slice(stages,3),slice(taskTokens,3072)) { return 4 }
+    if stages[0] != 0 as usize || stages[1] != 0 as usize || stages[2] != 1 as usize { return 5 }
+    i = 0 as usize
+    while i < len(slots) {
+        if slots[i].x != i as float+2.0 || slots[i].y != -2.75 || slots[i].vy != -7.0 || slots[i].sprite != 4278255360 as u32 { return 6 }
+        i = i+1 as usize
+    }
+    i = 0 as usize
+    while i < 3072 as usize {
+        if taskTokens[i] == 0 as u64 { return 7 }
+        i = i+1 as usize
+    }
+    systems[0].kind = 99
+    if ecsSwarmRunSystems(slots,slice(systems,3),8 as usize,slice(accesses,3),slice(stages,3),slice(taskTokens,3072)) { return 8 }
     return 0
 }
 print(verifySwarm())

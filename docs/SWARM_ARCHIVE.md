@@ -4,7 +4,7 @@ Engine source remains Noqeri. This native path requires Noqeri integration branc
 
 ## Swarm
 
-ecsSwarmIntegrate joins a native parallel-for over disjoint EntitySlot rows and writes per-row native thread tokens. The regression fixture checks all 8192 rows and requires more than one worker token. No structural changes, overlapping buffers, or concurrent caller mutation are allowed. This is a specific movement system, not a general parallel scheduler for the hosted dynamic archetype ECS. Nested/contended SDK jobs may fall back to serial execution. The compiler branch supports one named callback per compilation.
+ecsSwarmIntegrate joins a native parallel-for over disjoint EntitySlot rows and writes per-row native thread tokens. The regression fixture checks all 8192 rows and requires more than one worker token. No structural changes, overlapping buffers, or concurrent caller mutation are allowed. ecsSwarmRunSystems additionally executes validated movement, vertical acceleration and sprite-color kernels in dependency stages; independent kernels share a submission and conflicting kernels are separated by join barriers. It derives access masks from kernel kind, not caller claims. This does not yet schedule arbitrary systems against the hosted dynamic archetype ECS. Nested/contended SDK jobs may fall back to serial execution. The compiler branch supports one named callback per compilation.
 
 ## NSE1
 
