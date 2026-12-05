@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: 5936d8ca55b1c4a630a1c9aa551e7a78bbe77a0c
+          ref: b93cc8aaf3331e8cacbd07456abf7d9e5ddebb56
           path: sdk
           persist-credentials: false
       - name: Install Vulkan software ICD and development tools
@@ -29,9 +29,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build
-          for shader in mesh_vertex red_fragment green_fragment; do
+          for shader in mesh_vertex red_fragment green_fragment texture_vertex texture_fragment; do
             stage=fragment
-            if test "$shader" = mesh_vertex; then stage=vertex; fi
+            if [[ "$shader" = *_vertex ]]; then stage=vertex; fi
             sdk/build/noqeri shader "shaders/$shader.noqeri" "build/$shader.wgsl" "--stage=$stage"
             cargo run --quiet --manifest-path sdk/tools/wgsl-spirv/Cargo.toml -- "$stage" "build/$shader.wgsl" "build/$shader.spv"
             spirv-val "build/$shader.spv"
@@ -39,7 +39,7 @@ jobs:
       - name: Native rendering with pixel readback
         run: |
           set -euo pipefail
-          for fixture in render_vulkan render_rhi; do
+          for fixture in render_vulkan render_rhi render_texture; do
             sdk/build/noqeri check "tests/$fixture.noqeri" --unsafe
           lib="$(find sdk/build -name libnoqeri_vulkan_render.a -print -quit)"
           test -n "$lib"

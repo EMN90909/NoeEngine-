@@ -1,0 +1,55 @@
+module noeengine.render.vulkan_texture
+import "camera.noqeri"
+import "surface.noqeri"
+import "../math/affine3d.noqeri"
+import "vulkan.noqeri"
+extern function nq_vk_texture_open(w: usize,h: usize,capacity: usize,tw: usize,th: usize,vs: string,fs: string): isize
+extern function nq_vk_texture_draw(handle: isize,input: *float,count: usize,texture: *u32,textureCapacity: usize,pixels: *u32,pixelCapacity: usize): isize
+record VulkanTextureRenderer {
+    handle: isize
+    width: usize
+    height: usize
+    capacity: usize
+    tw: usize
+    th: usize
+}
+export function renderTextureOpen(r: *VulkanTextureRenderer,w: usize,h: usize,cap: usize,tw: usize,th: usize,vs: string,fs: string): bool {
+    if r==null || r.handle!=0 as isize || w==0 as usize || h==0 as usize || tw==0 as usize || th==0 as usize || w>4096 as usize || h>4096 as usize || tw>4096 as usize || th>4096 as usize || cap<3 as usize || cap>1000000 as usize { return false }
+    let handle: isize=-1 as isize
+    unsafe { handle=nq_vk_texture_open(w,h,cap,tw,th,vs,fs) }
+    if handle<=0 as isize { return false }
+    r.handle=handle r.width=w r.height=h r.capacity=cap r.tw=tw r.th=th
+    return true
+}
+export function renderTextureClose(r: *VulkanTextureRenderer): bool {
+    if r==null || r.handle<=0 as isize { return false }
+    let status: isize=-1 as isize
+    unsafe { status=nq_vk_close(r.handle) }
+    if status!=0 as isize { return false }
+    r.handle=0 as isize
+    return true
+}
+// Six binary64 numbers per vertex: homogeneous clip XYZW and UV.
+export function renderTextureAppend(out: []float,used: usize,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera): isize {
+    if model==null || camera==null || used>len(out)/6 as usize || len(indices)%3 as usize!=0 as usize || len(indices)>len(out)/6 as usize-used { return -1 as isize }
+    let mv: Affine3
+    affine3Mul(&camera.view,model,&mv)
+    let c: ClipVertex
+    let i: usize=0 as usize
+    while i<len(indices) {
+        if indices[i] as usize>=len(vertices) || !renderProject(camera,&mv,&vertices[indices[i] as usize],&c) { return -1 as isize }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    while i<len(indices) {
+        renderProject(camera,&mv,&vertices[indices[i] as usize],&c)
+        let at: usize=(used+i)*6 as usize
+        out[at]=c.x out[at+1 as usize]=c.y out[at+2 as usize]=c.z out[at+3 as usize]=c.w out[at+4 as usize]=c.u out[at+5 as usize]=c.v
+        i=i+1 as usize
+    }
+    return (used+len(indices)) as isize
+}
+export function renderTextureDraw(r: *VulkanTextureRenderer,clip: []float,used: usize,texture: []u32,pixels: []u32): bool {
+    if r==null || r.handle<=0 as isize || len(clip)==0 as usize || used>len(clip)/6 as usize || used>r.capacity || used%3 as usize!=0 as usize || !renderSurfaceValid(r.tw,r.th,len(texture)) || !renderSurfaceValid(r.width,r.height,len(pixels)) { return false }
+    unsafe { return nq_vk_texture_draw(r.handle,&clip[0],used,&texture[0],len(texture),&pixels[0],len(pixels))==0 as isize }
+}

@@ -1,0 +1,32 @@
+import "../src/render/vulkan_texture.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+function verifyTexture(): int {
+    let renderer: VulkanTextureRenderer
+    if !renderTextureOpen(&renderer,32 as usize,32 as usize,6 as usize,2 as usize,2 as usize,"build/texture_vertex.spv","build/texture_fragment.spv") { return 1 }
+    let frame: [u32; 1025]
+    let pixels: []u32=slice(frame,1025)
+    pixels[1024]=123 as u32
+    let geometry: [float; 36]
+    let clip: []float=slice(geometry,36)
+    let verts: [RenderVertex; 4]
+    verts[0].x=-1.0 verts[0].y=1.0 verts[0].z=2.0
+    verts[1].x=1.0 verts[1].y=1.0 verts[1].z=2.0 verts[1].u=1.0
+    verts[2].x=-1.0 verts[2].y=-1.0 verts[2].z=2.0 verts[2].v=1.0
+    verts[3].x=1.0 verts[3].y=-1.0 verts[3].z=2.0 verts[3].u=1.0 verts[3].v=1.0
+    let idx: [u32; 6]=[0 as u32,1 as u32,2 as u32,2 as u32,1 as u32,3 as u32]
+    let m: Affine3
+    affine3Identity(&m)
+    let cam: RenderCamera
+    if !renderCameraInit(&cam,&m,false,1.0,1.0,1.0,10.0) { renderTextureClose(&renderer) return 2 }
+    if renderTextureAppend(clip,0 as usize,slice(verts,4),slice(idx,6),&m,&cam)!=6 as isize { renderTextureClose(&renderer) return 3 }
+    let tex: [u32; 4]=[4294901760 as u32,4278255360 as u32,4278190335 as u32,4294967295 as u32]
+    let texture: []u32=slice(tex,4)
+    if !renderTextureDraw(&renderer,clip,6 as usize,texture,pixels) { renderTextureClose(&renderer) return 4 }
+    if pixels[8*32+8]!=texture[0] || pixels[8*32+24]!=texture[1] || pixels[24*32+8]!=texture[2] || pixels[24*32+24]!=texture[3] || pixels[1024]!=123 as u32 { renderTextureClose(&renderer) return 5 }
+    texture[0]=4294967295 as u32
+    if !renderTextureDraw(&renderer,clip,6 as usize,texture,pixels) || pixels[8*32+8]!=texture[0] { renderTextureClose(&renderer) return 6 }
+    if !renderTextureClose(&renderer) { return 7 }
+    return 0
+}
+print(verifyTexture())

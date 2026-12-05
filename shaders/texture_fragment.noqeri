@@ -1,0 +1,4 @@
+module noeengine.shaders.texture_fragment
+export function shade(uv: vec2): vec4 {
+    return sampleTexture(uv)
+}
