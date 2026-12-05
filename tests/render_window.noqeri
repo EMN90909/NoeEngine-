@@ -1,0 +1,17 @@
+import "../src/render/vulkan_window.noqeri"
+import "../src/render/vulkan.noqeri"
+function verifyWindow(): int {
+    let r: VulkanRenderer
+    if !renderVkWindowOpen(&r,64 as usize,64 as usize,3 as usize,"build/mesh_vertex.spv","build/red_fragment.spv","build/green_fragment.spv","NoeEngine Vulkan qualification") { return 1 }
+    let vertices: [float; 12]=[-0.8,-0.8,0.5,1.0,0.8,-0.8,0.5,1.0,0.0,0.8,0.5,1.0]
+    let frame: [u32; 4096]
+    let pixels: []u32=slice(frame,4096)
+    let i: int=0
+    while i<3 {
+        if !renderVkDraw(&r,slice(vertices,12),3 as usize,3 as usize,pixels) || pixels[2080]!=4294901760 as u32 { renderVkClose(&r) return 2 }
+        i=i+1
+    }
+    if !renderVkClose(&r) { return 3 }
+    return 0
+}
+print(verifyWindow())

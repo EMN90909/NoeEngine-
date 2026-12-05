@@ -1,0 +1,12 @@
+module noeengine.render.vulkan_window
+import "vulkan.noqeri"
+extern function nq_vk_window_open(w: usize,h: usize,cap: usize,vs: string,fa: string,fb: string,title: string): isize
+// Uses same draw/readback/close API. Call on the window-owning main thread.
+export function renderVkWindowOpen(renderer: *VulkanRenderer,w: usize,h: usize,cap: usize,vs: string,fa: string,fb: string,title: string): bool {
+    if renderer==null || renderer.handle!=0 as isize || w==0 as usize || h==0 as usize || w>4096 as usize || h>4096 as usize || cap<3 as usize || cap>1000000 as usize { return false }
+    let handle: isize=-1 as isize
+    unsafe { handle=nq_vk_window_open(w,h,cap,vs,fa,fb,title) }
+    if handle<=0 as isize { return false }
+    renderer.handle=handle renderer.width=w renderer.height=h renderer.capacity=cap
+    return true
+}
