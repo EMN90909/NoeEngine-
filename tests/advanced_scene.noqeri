@@ -1,0 +1,54 @@
+import "../src/scene/cache.noqeri"
+import "../src/scene/prefab.noqeri"
+import "../src/math/transform3d.noqeri"
+import "../src/ecs/archetypes.noqeri"
+import "../src/ecs/scheduler.noqeri"
+import "../src/ecs/world.noqeri"
+import "../src/scene/hierarchy.noqeri"
+function verifyAdvanced(): int {
+    let storage: [EntitySlot; 6]
+    let slots: []EntitySlot = slice(storage,6)
+    ecsInit(slots)
+    let a: u64 = ecsSpawn(slots)
+    let b: u64 = ecsSpawn(slots)
+    sceneLocal(slots,a,2.0,0.0,0.0,2.0,10.0,20.0)
+    sceneLocal(slots,b,1.0,0.0,0.0,1.0,14.0,26.0)
+    if !sceneReparentKeepWorld(slots,b,a) { return 1 }
+    let m: SceneTransform
+    if !sceneWorld(slots,b,&m) || m.x != 14.0 || m.y != 26.0 || m.a != 1.0 { return 2 }
+    if sceneReparentKeepWorld(slots,a,b) { return 3 }
+    let cached: [CachedTransform; 6]
+    let cache: []CachedTransform = slice(cached,6)
+    if !sceneCacheRefresh(slots,cache) || !sceneCacheGet(slots,cache,b,&m) || m.x != 14.0 { return 4 }
+    ecsVelocity(slots,b,2.0,4.0)
+    let groups: [ArchetypeRow; 6]
+    let rows: []ArchetypeRow = slice(groups,6)
+    if archetypeBuild(slots,rows) != 2 as usize || rows[0].id != a || rows[1].id != b { return 5 }
+    let ids: [u64; 2] = [a,b]
+    let wire: [i64; 26]
+    let words: []i64 = slice(wire,26)
+    if !prefabEncode(slots,slice(ids,2),words) || !prefabValidate(words) { return 6 }
+    let fresh: [u64; 2]
+    if !prefabInstantiate(slots,words,slice(fresh,2)) { return 7 }
+    if fresh[0] == a || sceneParent(slots,fresh[1]) != fresh[0] { return 8 }
+    if !sceneWorld(slots,fresh[1],&m) || m.x != 14.0 || m.y != 26.0 || !ecsHas(slots,fresh[1],2 as u64) { return 9 }
+    words[14] = 1 as i64
+    if prefabInstantiate(slots,words,slice(fresh,2)) || ecsCount(slots) != 4 as usize { return 10 }
+    let q: EngineQuat
+    q.z = 1.0
+    q.w = 0.0
+    if !quatNormalize(&q) { return 11 }
+    let v: EngineVec3
+    v.x = 2.0
+    let out: EngineVec3
+    quatRotate(&q,&v,&out)
+    if out.x != -2.0 || out.y != 0.0 { return 12 }
+    let access: [EcsSystemAccess; 3]
+    access[0].writes = 1 as u64
+    access[1].writes = 2 as u64
+    access[2].reads = 1 as u64
+    let stages: [usize; 3]
+    if !ecsPlanStages(slice(access,3),slice(stages,3)) || stages[0] != 0 as usize || stages[1] != 0 as usize || stages[2] != 1 as usize { return 13 }
+    return 0
+}
+print(verifyAdvanced())

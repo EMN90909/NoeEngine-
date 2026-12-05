@@ -1,0 +1,109 @@
+module noeengine.scene.prefab
+import "hierarchy.noqeri"
+import "../ecs/world.noqeri"
+
+// Portable numeric wire: [version, count, rows...]. Each row contains
+// parent ordinal (-1=root), six affine coefficients in millionths,
+// velocity-present flag, vx/vy in millionths, sprite-present, ARGB.
+// The format intentionally excludes custom components and external parents.
+export function prefabWords(count: usize): usize {
+    if count > 1000000 as usize { return 0 as usize }
+    return 2 as usize+count*12 as usize
+}
+function prefabFinite(x: float): bool {
+    return x >= -1000000.0 && x <= 1000000.0
+}
+export function prefabEncode(slots: []EntitySlot,ids: []u64,words: []i64): bool {
+    let n: usize = len(ids)
+    let needed: usize = prefabWords(n)
+    if needed == 0 as usize || len(words) != needed { return false }
+    // Validate the entire source first; parent-first order, unique IDs.
+    let i: usize = 0 as usize
+    while i < n {
+        let s: usize = ecsIndex(slots,ids[i])
+        if s == len(slots) || (slots[s].mask & ~7 as u64) != 0 as u64 { return false }
+        let parent: u64 = slots[s].parent
+        let found: bool = parent == 0 as u64
+        let j: usize = 0 as usize
+        while j < i {
+            if ids[j] == ids[i] { return false }
+            if ids[j] == parent { found = true }
+            j = j+1 as usize
+        }
+        if !found { return false }
+        if !prefabFinite(slots[s].a) || !prefabFinite(slots[s].b) || !prefabFinite(slots[s].c) || !prefabFinite(slots[s].d) || !prefabFinite(slots[s].x) || !prefabFinite(slots[s].y) || !prefabFinite(slots[s].vx) || !prefabFinite(slots[s].vy) { return false }
+        i = i+1 as usize
+    }
+    words[0] = 1 as i64
+    words[1] = n as i64
+    i = 0 as usize
+    while i < n {
+        let s: usize = ecsIndex(slots,ids[i])
+        let k: usize = 2 as usize+i*12 as usize
+        words[k] = -1 as i64
+        let j: usize = 0 as usize
+        while j < i {
+            if ids[j] == slots[s].parent { words[k] = j as i64 }
+            j = j+1 as usize
+        }
+        words[k+1 as usize] = (slots[s].a*1000000.0) as i64
+        words[k+2 as usize] = (slots[s].b*1000000.0) as i64
+        words[k+3 as usize] = (slots[s].c*1000000.0) as i64
+        words[k+4 as usize] = (slots[s].d*1000000.0) as i64
+        words[k+5 as usize] = (slots[s].x*1000000.0) as i64
+        words[k+6 as usize] = (slots[s].y*1000000.0) as i64
+        words[k+7 as usize] = 0 as i64
+        if (slots[s].mask & 2 as u64) != 0 as u64 { words[k+7 as usize] = 1 as i64 }
+        words[k+8 as usize] = (slots[s].vx*1000000.0) as i64
+        words[k+9 as usize] = (slots[s].vy*1000000.0) as i64
+        words[k+10 as usize] = 0 as i64
+        if (slots[s].mask & 4 as u64) != 0 as u64 { words[k+10 as usize] = 1 as i64 }
+        words[k+11 as usize] = slots[s].sprite as i64
+        i = i+1 as usize
+    }
+    return true
+}
+export function prefabValidate(words: []i64): bool {
+    if len(words) < 2 as usize || words[0] != 1 as i64 || words[1] < 0 as i64 || words[1] > 1000000 as i64 { return false }
+    let n: usize = words[1] as usize
+    if len(words) != prefabWords(n) { return false }
+    let i: usize = 0 as usize
+    while i < n {
+        let k: usize = 2 as usize+i*12 as usize
+        if words[k] < -1 as i64 || words[k] >= i as i64 { return false }
+        if words[k+7 as usize] < 0 as i64 || words[k+7 as usize] > 1 as i64 || words[k+10 as usize] < 0 as i64 || words[k+10 as usize] > 1 as i64 { return false }
+        if words[k+11 as usize] < 0 as i64 || words[k+11 as usize] > 4294967295 as i64 { return false }
+        let j: usize = 1 as usize
+        while j <= 9 as usize {
+            if words[k+j] < -1000000000000 as i64 || words[k+j] > 1000000000000 as i64 { return false }
+            j = j+1 as usize
+        }
+        i = i+1 as usize
+    }
+    return true
+}
+// All checks precede mutation; output receives fresh entity IDs in wire order.
+export function prefabInstantiate(slots: []EntitySlot,words: []i64,ids: []u64): bool {
+    if !prefabValidate(words) { return false }
+    let n: usize = words[1] as usize
+    if len(ids) != n { return false }
+    let free: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < len(slots) && i < 4294967295 as usize {
+        if !slots[i].alive && slots[i].generation < 4294967295 as u64 { free = free+1 as usize }
+        i = i+1 as usize
+    }
+    if free < n { return false }
+    i = 0 as usize
+    while i < n {
+        let k: usize = 2 as usize+i*12 as usize
+        let id: u64 = ecsSpawn(slots)
+        ids[i] = id
+        sceneLocal(slots,id,words[k+1 as usize] as float/1000000.0,words[k+2 as usize] as float/1000000.0,words[k+3 as usize] as float/1000000.0,words[k+4 as usize] as float/1000000.0,words[k+5 as usize] as float/1000000.0,words[k+6 as usize] as float/1000000.0)
+        if words[k+7 as usize] == 1 as i64 { ecsVelocity(slots,id,words[k+8 as usize] as float/1000000.0,words[k+9 as usize] as float/1000000.0) }
+        if words[k+10 as usize] == 1 as i64 { ecsSprite(slots,id,words[k+11 as usize] as u32) }
+        if words[k] >= 0 as i64 { sceneReparent(slots,id,ids[words[k] as usize]) }
+        i = i+1 as usize
+    }
+    return true
+}

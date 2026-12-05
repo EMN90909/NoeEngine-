@@ -21,3 +21,7 @@ noqeri build-exe tests/smoke.noqeri build/noeengine-smoke --backend=c
 Create the build directory first. A zero exit status is required. The source is not yet compiler-qualified; raster tests are still needed. CPU rasterization is not window presentation. Native 3D, GPU, advanced ECS, audio, platform events, editor, assets and distribution are outstanding. Do not market this as production-ready.
 
 Long-term target: Noqeri-native runtime and engine code, with OS/driver access through explicitly qualified SDK interfaces.
+
+## Advanced ECS preview
+
+See [advanced ECS and scene features](docs/ADVANCED_ECS.md) for the implementation and current limits.

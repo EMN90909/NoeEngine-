@@ -31,3 +31,13 @@ jobs:
             sdk/build/noqeri build-exe tests/ecs_scene.noqeri "build/ecs-scene-$opt" --backend=c "-$opt"
             test "$("build/ecs-scene-$opt")" = 0
           done
+      - name: Check advanced scene regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk/build/noqeri check tests/advanced_scene.noqeri
+          test "$(sdk/build/noqeri run tests/advanced_scene.noqeri)" = 0
+          for opt in O0 O3; do
+            sdk/build/noqeri build-exe tests/advanced_scene.noqeri "build/advanced-$opt" --backend=c "-$opt"
+            test "$("build/advanced-$opt")" = 0
+          done
