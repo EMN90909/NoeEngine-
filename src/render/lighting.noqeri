@@ -1,0 +1,129 @@
+module noeengine.render.lighting
+import "surface.noqeri"
+import "../math/transform3d.noqeri"
+record RenderMaterial {
+    red: float
+    green: float
+    blue: float
+    metallic: float
+    roughness: float
+}
+record RenderLight {
+    direction: EngineVec3
+    red: float
+    green: float
+    blue: float
+    intensity: float
+}
+record RenderHDR {
+    r: float
+    g: float
+    b: float
+}
+function lightDot(a: *EngineVec3,b: *EngineVec3): float { return a.x*b.x+a.y*b.y+a.z*b.z }
+function lightNormalize(v: *EngineVec3,out: *EngineVec3): bool {
+    let m: float=renderMax(renderMax(renderMax(v.x,0.0-v.x),renderMax(v.y,0.0-v.y)),renderMax(v.z,0.0-v.z))
+    if !(m>0.000000000001 && m<1000000000000.0) { return false }
+    let x: float=v.x/m
+    let y: float=v.y/m
+    let z: float=v.z/m
+    let n: float=x*x+y*y+z*z
+    if !(n>=1.0 && n<=3.00000000001) { return false }
+    let root: float=2.0
+    let i: int=0
+    while i<8 { root=(root+n/root)*0.5 i=i+1 }
+    out.x=x/root out.y=y/root out.z=z/root
+    return true
+}
+function lightColor(base: float,metal: float,ndotl: float,ndotv: float,ndoth: float,vdoth: float,rough: float): float {
+    let a: float=rough*rough
+    let a2: float=a*a
+    let d: float=ndoth*ndoth*(a2-1.0)+1.0
+    let distribution: float=a2/(3.141592653589793*d*d)
+    let k: float=(rough+1.0)*(rough+1.0)/8.0
+    let geometry: float=(ndotl/(ndotl*(1.0-k)+k))*(ndotv/(ndotv*(1.0-k)+k))
+    let f0: float=0.04*(1.0-metal)+base*metal
+    let q: float=1.0-vdoth
+    let fresnel: float=f0+(1.0-f0)*q*q*q*q*q
+    let spec: float=distribution*geometry*fresnel/renderMax(4.0*ndotl*ndotv,0.000001)
+    let diffuse: float=(1.0-fresnel)*(1.0-metal)*base/3.141592653589793
+    return (diffuse+spec)*ndotl
+}
+// Cook-Torrance GGX, Schlick Fresnel, Smith approximation. Linear HDR
+// direct lighting; unit vectors normalized here. No indirect IBL.
+export function renderPBR(material: *RenderMaterial,normal: *EngineVec3,view: *EngineVec3,lights: []RenderLight,out: *RenderHDR): bool {
+    if material==null || normal==null || view==null || out==null || !(material.red>=0.0 && material.red<=1.0 && material.green>=0.0 && material.green<=1.0 && material.blue>=0.0 && material.blue<=1.0 && material.metallic>=0.0 && material.metallic<=1.0 && material.roughness>=0.0 && material.roughness<=1.0) { return false }
+    let n: EngineVec3
+    let v: EngineVec3
+    if !lightNormalize(normal,&n) || !lightNormalize(view,&v) { return false }
+    let nv: float=renderClamp(lightDot(&n,&v),0.0,1.0)
+    let r: float=0.0
+    let g: float=0.0
+    let b: float=0.0
+    let i: usize=0 as usize
+    let rough: float=renderMax(0.045,material.roughness)
+    while i<len(lights) {
+        let l: EngineVec3
+        if !lightNormalize(&lights[i].direction,&l) || !(lights[i].intensity>=0.0 && lights[i].intensity<=1000000.0 && lights[i].red>=0.0 && lights[i].red<=1.0 && lights[i].green>=0.0 && lights[i].green<=1.0 && lights[i].blue>=0.0 && lights[i].blue<=1.0) { return false }
+        let nl: float=renderClamp(lightDot(&n,&l),0.0,1.0)
+        if nl>0.0 && nv>0.0 {
+            let half: EngineVec3
+            half.x=l.x+v.x half.y=l.y+v.y half.z=l.z+v.z
+            let hn: EngineVec3
+            if lightNormalize(&half,&hn) {
+                let nh: float=renderClamp(lightDot(&n,&hn),0.0,1.0)
+                let vh: float=renderClamp(lightDot(&v,&hn),0.0,1.0)
+                r=r+lightColor(material.red,material.metallic,nl,nv,nh,vh,rough)*lights[i].red*lights[i].intensity
+                g=g+lightColor(material.green,material.metallic,nl,nv,nh,vh,rough)*lights[i].green*lights[i].intensity
+                b=b+lightColor(material.blue,material.metallic,nl,nv,nh,vh,rough)*lights[i].blue*lights[i].intensity
+            }
+        }
+        i=i+1 as usize
+    }
+    out.r=r out.g=g out.b=b
+    return true
+}
+// 3x3 PCF shadow visibility. Outside the shadow map is lit. The map is
+// generated with renderMesh using the light's camera and depth target.
+export function renderShadowPCF(depth: []float,w: usize,h: usize,u: float,v: float,z: float,bias: float): float {
+    if !renderSurfaceValid(w,h,len(depth)) || !(u>=0.0 && u<=1.0 && v>=0.0 && v<=1.0 && z>=0.0 && z<=1.0 && bias>=0.0 && bias<=1.0) { return 1.0 }
+    let cx: int=renderMin((w-1 as usize) as float,u*w as float) as int
+    let cy: int=renderMin((h-1 as usize) as float,v*h as float) as int
+    let sum: float=0.0
+    let y: int=-1
+    while y<=1 {
+        let x: int=-1
+        while x<=1 {
+            let px: int=cx+x
+            let py: int=cy+y
+            if px<0 || py<0 || px>=w as int || py>=h as int { sum=sum+1.0 }
+            else if z-bias<=depth[py as usize*w+px as usize] { sum=sum+1.0 }
+            x=x+1
+        }
+        y=y+1
+    }
+    return sum/9.0
+}
+function tone(x: float): float {
+    // ACES fitted curve followed by approximate gamma 2 via sqrt.
+    let v: float=renderClamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0)
+    if v==0.0 { return 0.0 }
+    let s: float=1.0
+    let i: int=0
+    while i<16 { s=(s+v/s)*0.5 i=i+1 }
+    return s
+}
+export function renderToneMap(hdr: []RenderHDR,pixels: []u32,exposure: float): bool {
+    if len(pixels)<len(hdr) || !(exposure>0.0 && exposure<=1000.0) { return false }
+    let i: usize=0 as usize
+    while i<len(hdr) {
+        if !(hdr[i].r>=0.0 && hdr[i].r<=1000000.0 && hdr[i].g>=0.0 && hdr[i].g<=1000000.0 && hdr[i].b>=0.0 && hdr[i].b<=1000000.0) { return false }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    while i<len(hdr) {
+        pixels[i]=renderARGB(255 as u32,(tone(hdr[i].r*exposure)*255.0+0.5) as u32,(tone(hdr[i].g*exposure)*255.0+0.5) as u32,(tone(hdr[i].b*exposure)*255.0+0.5) as u32)
+        i=i+1 as usize
+    }
+    return true
+}

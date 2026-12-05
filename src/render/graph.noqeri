@@ -1,0 +1,77 @@
+module noeengine.render.graph
+import "../ecs/world.noqeri"
+// Passes declare resource reads/writes (64 bits) and explicit predecessor
+// masks (pass ordinal). Resource hazards follow declaration order.
+// Compilation is deterministic; no execution happens on invalid input.
+record RenderPass {
+    reads: u64
+    writes: u64
+    after: u64
+    kind: int
+}
+function graphBit(i: usize): u64 {
+    let v: u64=1 as u64
+    let j: usize=0 as usize
+    while j<i { v=v*2 as u64 j=j+1 as usize }
+    return v
+}
+export function renderGraphCompile(passes: []RenderPass,external: u64,order: []usize): bool {
+    let n: usize=len(passes)
+    if n>64 as usize || len(order)!=n { return false }
+    let available: u64=external
+    let i: usize=0 as usize
+    while i<n {
+        if n<64 as usize && passes[i].after>=graphBit(n) { return false }
+        if ecsMaskAnd(passes[i].after,graphBit(i))!=0 as u64 { return false }
+        if ecsMaskAnd(passes[i].reads,available)!=passes[i].reads { return false }
+        available=ecsMaskOr(available,passes[i].writes)
+        i=i+1 as usize
+    }
+    let done: u64=0 as u64
+    let count: usize=0 as usize
+    while count<n {
+        let found: bool=false
+        i=0 as usize
+        while i<n && !found {
+            let bit: u64=graphBit(i)
+            if ecsMaskAnd(done,bit)==0 as u64 {
+                let deps: u64=passes[i].after
+                let j: usize=0 as usize
+                while j<i {
+                    if ecsMaskAnd(passes[j].writes,ecsMaskOr(passes[i].reads,passes[i].writes))!=0 as u64 || ecsMaskAnd(passes[j].reads,passes[i].writes)!=0 as u64 {
+                        deps=ecsMaskOr(deps,graphBit(j))
+                    }
+                    j=j+1 as usize
+                }
+                if ecsMaskAnd(done,deps)==deps {
+                    order[count]=i
+                    done=ecsMaskOr(done,bit)
+                    count=count+1 as usize
+                    found=true
+                }
+            }
+            i=i+1 as usize
+        }
+        if !found { return false }
+    }
+    return true
+}
+// First/last use in compiled order, for transient allocator planning.
+// Never-use sentinel = len(order); caller allocates compatible resources only.
+export function renderGraphLifetime(passes: []RenderPass,order: []usize,resource: usize,out: []usize): bool {
+    if resource>=64 as usize || len(out)<2 as usize || len(order)!=len(passes) { return false }
+    let first: usize=len(order)
+    let last: usize=len(order)
+    let i: usize=0 as usize
+    while i<len(order) {
+        if order[i]>=len(passes) { return false }
+        let p: usize=order[i]
+        if ecsMaskAnd(ecsMaskOr(passes[p].reads,passes[p].writes),graphBit(resource))!=0 as u64 {
+            if first==len(order) { first=i }
+            last=i
+        }
+        i=i+1 as usize
+    }
+    out[0]=first out[1]=last
+    return true
+}

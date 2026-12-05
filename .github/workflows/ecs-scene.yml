@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixture: [ecs_scene, advanced_scene, scene3d, render_cpu]
+        fixture: [ecs_scene, advanced_scene, scene3d, render_cpu, render_advanced]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

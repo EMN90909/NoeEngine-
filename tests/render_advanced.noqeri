@@ -1,0 +1,62 @@
+import "../src/render/graph.noqeri"
+import "../src/render/visibility.noqeri"
+import "../src/render/geometry.noqeri"
+import "../src/render/lighting.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+import "../src/math/transform3d.noqeri"
+function verifyAdvancedRender(): int {
+    let pass: [RenderPass; 3]
+    pass[0].writes=1 as u64
+    pass[1].reads=1 as u64 pass[1].writes=2 as u64
+    pass[2].reads=2 as u64
+    let ordered: [usize; 3]
+    let order: []usize=slice(ordered,3)
+    if !renderGraphCompile(slice(pass,3),0 as u64,order) || order[0]!=0 as usize || order[2]!=2 as usize { return 1 }
+    let life: [usize; 2]
+    if !renderGraphLifetime(slice(pass,3),order,1 as usize,slice(life,2)) || life[0]!=1 as usize || life[1]!=2 as usize { return 2 }
+    pass[0].after=4 as u64
+    if renderGraphCompile(slice(pass,3),0 as u64,order) { return 3 }
+    let m: Affine3
+    affine3Identity(&m)
+    let camera: RenderCamera
+    if !renderCameraInit(&camera,&m,true,1.0,1.0,1.0,100.0) { return 4 }
+    let b: RenderBounds
+    b.minX=-1.0 b.maxX=1.0 b.minY=-1.0 b.maxY=1.0 b.minZ=2.0 b.maxZ=3.0
+    if !renderFrustumVisible(&b,&m,&camera) { return 5 }
+    m.m03=100.0
+    if renderFrustumVisible(&b,&m,&camera) { return 6 }
+    let d: [float; 4]=[0.2,0.2,0.2,0.2]
+    let depth: []float=slice(d,4)
+    if !renderOccluded(depth,2 as usize,2 as usize,0 as usize,0 as usize,2 as usize,2 as usize,0.8,0.01) { return 7 }
+    depth[3]=1.0
+    if renderOccluded(depth,2 as usize,2 as usize,0 as usize,0 as usize,2 as usize,2 as usize,0.8,0.01) { return 8 }
+    let thresholds: [float; 2]=[100.0,25.0]
+    if renderSelectLOD(40.0,slice(thresholds,2))!=1 as usize || renderSelectLOD(10.0,slice(thresholds,2))!=2 as usize { return 9 }
+    let heights: [float; 4]=[0.0,1.0,2.0,3.0]
+    let verts: [RenderVertex; 4]
+    let idx: [u32; 6]
+    if !renderTerrain(slice(heights,4),2 as usize,2 as usize,2.0,slice(verts,4),slice(idx,6)) || verts[3].x!=2.0 || verts[3].y!=3.0 || verts[3].z!=2.0 || idx[5]!=3 as u32 { return 10 }
+    let joints: [Affine3; 2]
+    affine3Identity(&joints[0]) affine3Identity(&joints[1])
+    joints[1].m03=4.0
+    let sw: [SkinWeight; 4]
+    let i: usize=0 as usize
+    while i<4 as usize { sw[i].w0=0.5 sw[i].w1=0.5 sw[i].j1=1 as usize i=i+1 as usize }
+    let skinned: [RenderVertex; 4]
+    if !renderSkin(slice(verts,4),slice(sw,4),slice(joints,2),slice(skinned,4)) || skinned[3].x!=4.0 || skinned[3].y!=3.0 { return 11 }
+    let mat: RenderMaterial
+    mat.red=1.0 mat.roughness=0.5
+    let normal: EngineVec3
+    normal.z=1.0
+    let lights: [RenderLight; 1]
+    lights[0].direction.z=1.0 lights[0].red=1.0 lights[0].green=1.0 lights[0].blue=1.0 lights[0].intensity=10.0
+    let hdr: [RenderHDR; 1]
+    if !renderPBR(&mat,&normal,&normal,slice(lights,1),&hdr[0]) || !(hdr[0].r>hdr[0].g && hdr[0].r>1.0) { return 12 }
+    let rgba: [u32; 1]
+    if !renderToneMap(slice(hdr,1),slice(rgba,1),1.0) || rgba[0]==4278190080 as u32 { return 13 }
+    let shadow: [float; 9]=[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2]
+    if renderShadowPCF(slice(shadow,9),3 as usize,3 as usize,0.5,0.5,0.8,0.01)!=0.0 || renderShadowPCF(slice(shadow,9),3 as usize,3 as usize,0.5,0.5,0.1,0.01)!=1.0 { return 14 }
+    return 0
+}
+print(verifyAdvancedRender())

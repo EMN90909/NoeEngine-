@@ -1,0 +1,83 @@
+module noeengine.render.visibility
+import "camera.noqeri"
+import "surface.noqeri"
+import "../math/affine3d.noqeri"
+record RenderBounds {
+    minX: float
+    minY: float
+    minZ: float
+    maxX: float
+    maxY: float
+    maxZ: float
+}
+function boundsValid(b: *RenderBounds): bool {
+    return b!=null && renderFinite(b.minX) && renderFinite(b.minY) && renderFinite(b.minZ) && renderFinite(b.maxX) && renderFinite(b.maxY) && renderFinite(b.maxZ) && b.minX<=b.maxX && b.minY<=b.maxY && b.minZ<=b.maxZ
+}
+function outside(v: *ClipVertex,plane: int): bool {
+    if plane==0 { return v.x < -v.w }
+    if plane==1 { return v.x > v.w }
+    if plane==2 { return v.y < -v.w }
+    if plane==3 { return v.y > v.w }
+    if plane==4 { return v.z < 0.0 }
+    return v.z > v.w
+}
+// Conservative six-plane rejection: only cull if every transformed corner
+// is outside the same plane. Invalid inputs are treated as visible.
+export function renderFrustumVisible(b: *RenderBounds,model: *Affine3,camera: *RenderCamera): bool {
+    if !boundsValid(b) || model==null || camera==null { return true }
+    let mv: Affine3
+    affine3Mul(&camera.view,model,&mv)
+    let plane: int=0
+    while plane<6 {
+        let all: bool=true
+        let i: int=0
+        while i<8 && all {
+            let v: RenderVertex
+            v.x=b.minX v.y=b.minY v.z=b.minZ
+            if i%2==1 { v.x=b.maxX }
+            if i/2%2==1 { v.y=b.maxY }
+            if i/4%2==1 { v.z=b.maxZ }
+            let c: ClipVertex
+            if !renderProject(camera,&mv,&v,&c) { return true }
+            if !outside(&c,plane) { all=false }
+            i=i+1
+        }
+        if all { return false }
+        plane=plane+1
+    }
+    return true
+}
+// Conservative CPU occlusion test against a completed opaque depth pass.
+// Caller supplies conservative screen bounds and nearest possible depth.
+// Entire rectangle must be strictly behind every sampled depth value.
+export function renderOccluded(depth: []float,w: usize,h: usize,left: usize,top: usize,right: usize,bottom: usize,nearest: float,bias: float): bool {
+    if !renderSurfaceValid(w,h,len(depth)) || left>=right || top>=bottom || right>w || bottom>h || !(nearest>=0.0 && nearest<=1.0 && bias>=0.0 && bias<=1.0) { return false }
+    let y: usize=top
+    while y<bottom {
+        let x: usize=left
+        while x<right {
+            let d: float=depth[y*w+x]
+            if !(d>=0.0 && d+bias<nearest) { return false }
+            x=x+1 as usize
+        }
+        y=y+1 as usize
+    }
+    return true
+}
+// Thresholds descending in projected pixel diameter. Return zero (finest)
+// on invalid thresholds. Index len(thresholds) means coarsest.
+export function renderSelectLOD(diameter: float,thresholds: []float): usize {
+    if !(diameter>=0.0 && renderFinite(diameter)) { return 0 as usize }
+    let i: usize=0 as usize
+    while i<len(thresholds) {
+        if !(thresholds[i]>0.0 && renderFinite(thresholds[i])) { return 0 as usize }
+        if i>0 as usize && thresholds[i]>=thresholds[i-1 as usize] { return 0 as usize }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    while i<len(thresholds) {
+        if diameter>=thresholds[i] { return i }
+        i=i+1 as usize
+    }
+    return i
+}

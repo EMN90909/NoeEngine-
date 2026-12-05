@@ -1,0 +1,75 @@
+module noeengine.render.geometry
+import "camera.noqeri"
+import "surface.noqeri"
+import "../math/affine3d.noqeri"
+// Heightfield mesh: regular grid with caller-selected spacing (LOD can
+// select different prebuilt grids). All writes follow complete validation.
+export function renderTerrain(heights: []float,w: usize,h: usize,spacing: float,vertices: []RenderVertex,indices: []u32): bool {
+    if w<2 as usize || h<2 as usize || w>1024 as usize || h>1024 as usize || h>len(heights)/w || len(vertices)<w*h || len(indices)<(w-1 as usize)*(h-1 as usize)*6 as usize || !(spacing>0.0 && spacing<=1000000.0) { return false }
+    let i: usize=0 as usize
+    while i<w*h { if !renderFinite(heights[i]) { return false } i=i+1 as usize }
+    i=0 as usize
+    while i<w*h {
+        let x: usize=i%w
+        let y: usize=i/w
+        vertices[i].x=x as float*spacing
+        vertices[i].y=heights[i]
+        vertices[i].z=y as float*spacing
+        vertices[i].u=x as float/(w-1 as usize) as float
+        vertices[i].v=y as float/(h-1 as usize) as float
+        i=i+1 as usize
+    }
+    let y: usize=0 as usize
+    let at: usize=0 as usize
+    while y<h-1 as usize {
+        let x: usize=0 as usize
+        while x<w-1 as usize {
+            let a: u32=(y*w+x) as u32
+            let b: u32=a+1 as u32
+            let c: u32=a+w as u32
+            let d: u32=c+1 as u32
+            indices[at]=a indices[at+1 as usize]=c indices[at+2 as usize]=b
+            indices[at+3 as usize]=b indices[at+4 as usize]=c indices[at+5 as usize]=d
+            at=at+6 as usize x=x+1 as usize
+        }
+        y=y+1 as usize
+    }
+    return true
+}
+record SkinWeight {
+    j0: usize
+    j1: usize
+    j2: usize
+    j3: usize
+    w0: float
+    w1: float
+    w2: float
+    w3: float
+}
+// CPU linear blend skinning. Palette contains joint-world * inverse-bind
+// matrices in mesh coordinates. Distinct input/output slices required.
+function skinAccumulate(m: *Affine3,v: *RenderVertex,w: float,out: *RenderVertex): void {
+    out.x=out.x+w*(m.m00*v.x+m.m01*v.y+m.m02*v.z+m.m03)
+    out.y=out.y+w*(m.m10*v.x+m.m11*v.y+m.m12*v.z+m.m13)
+    out.z=out.z+w*(m.m20*v.x+m.m21*v.y+m.m22*v.z+m.m23)
+}
+export function renderSkin(vertices: []RenderVertex,weights: []SkinWeight,palette: []Affine3,out: []RenderVertex): bool {
+    if len(vertices)!=len(weights) || len(out)<len(vertices) { return false }
+    let i: usize=0 as usize
+    while i<len(weights) {
+        let s: float=weights[i].w0+weights[i].w1+weights[i].w2+weights[i].w3
+        if weights[i].j0>=len(palette) || weights[i].j1>=len(palette) || weights[i].j2>=len(palette) || weights[i].j3>=len(palette) || !(weights[i].w0>=0.0 && weights[i].w1>=0.0 && weights[i].w2>=0.0 && weights[i].w3>=0.0 && s>0.999999 && s<1.000001) { return false }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    while i<len(vertices) {
+        let v: RenderVertex
+        skinAccumulate(&palette[weights[i].j0],&vertices[i],weights[i].w0,&v)
+        skinAccumulate(&palette[weights[i].j1],&vertices[i],weights[i].w1,&v)
+        skinAccumulate(&palette[weights[i].j2],&vertices[i],weights[i].w2,&v)
+        skinAccumulate(&palette[weights[i].j3],&vertices[i],weights[i].w3,&v)
+        out[i].x=v.x out[i].y=v.y out[i].z=v.z out[i].u=vertices[i].u out[i].v=vertices[i].v
+        i=i+1 as usize
+    }
+    return true
+}
