@@ -6,7 +6,7 @@ Native Noqeri game engine under development. All engine implementation source is
 
 - Core: bounded fixed-step simulation planning.
 - Physics: 2D body integration, AABB overlap and floor restitution.
-- Rendering: caller-owned CPU framebuffer clear and clipped rectangle rendering.
+- Rendering: textured affine sprites, indexed 3D meshes, camera projection, clip/depth rasterization and optional native Vulkan offscreen rendering.
 - Input and animation: button transitions, interpolation and smoothstep.
 - ECS: generational entity handles, typed components, growable dense archetype columns, migration and cleanup.
 - Scene: 2D/3D affine hierarchies, quaternion/TRS math, dirty-subtree cache, cycle prevention and keep-world reparenting.
@@ -22,4 +22,6 @@ The baseline tests use the pinned Noqeri SDK in [ECS and scene qualification](.g
 - [Qualification and limitations](docs/ENGINE_QUALIFICATION.md)
 - [Swarm, scene files and prefabs](docs/SWARM_ARCHIVE.md)
 
-This is not yet a production-ready game engine. Window presentation, native GPU rendering, 3D graphics, audio, editor, broader platform qualification and distribution remain outstanding. CPU rasterization is not window presentation.
+This is not yet a production-ready game engine. Window presentation, advanced GPU graphics, audio, editor, broader platform qualification and distribution remain outstanding. CPU rasterization is not window presentation.
+
+See [rendering architecture and limitations](docs/RENDERING.md).

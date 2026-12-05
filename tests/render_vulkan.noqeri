@@ -1,0 +1,40 @@
+import "../src/render/vulkan.noqeri"
+import "../src/render/camera.noqeri"
+import "../src/math/affine3d.noqeri"
+function verifyVulkan(): int {
+    let renderer: VulkanRenderer
+    if !renderVkOpen(&renderer,64 as usize,64 as usize,12 as usize,"build/mesh_vertex.spv","build/red_fragment.spv","build/green_fragment.spv") { return 1 }
+    if renderVkDeviceType(&renderer)<0 as isize { renderVkClose(&renderer) return 2 }
+    let frame: [u32; 4097]
+    let pixels: []u32=slice(frame,4097)
+    let buffer: [float; 48]
+    let clip: []float=slice(buffer,48)
+    frame[4096]=123 as u32
+    let model: Affine3
+    affine3Identity(&model)
+    let camera: RenderCamera
+    if !renderCameraInit(&camera,&model,true,1.0,1.0,1.0,10.0) { renderVkClose(&renderer) return 3 }
+    let verts: [RenderVertex; 3]
+    verts[0].x=-1.0 verts[0].y=-1.0 verts[0].z=2.0
+    verts[1].x=1.0 verts[1].y=-1.0 verts[1].z=2.0
+    verts[2].x=0.0 verts[2].y=1.0 verts[2].z=2.0
+    let indices: [u32; 3]=[0 as u32,1 as u32,2 as u32]
+    let used: isize=renderVkAppendMesh(clip,0 as usize,slice(verts,3),slice(indices,3),&model,&camera)
+    if used!=3 as isize { renderVkClose(&renderer) return 4 }
+    model.m23=2.0
+    used=renderVkAppendMesh(clip,used as usize,slice(verts,3),slice(indices,3),&model,&camera)
+    if used!=6 as isize || !renderVkDraw(&renderer,clip,6 as usize,3 as usize,pixels) { renderVkClose(&renderer) return 5 }
+    if frame[32*64+32]!=4294901760 as u32 || frame[0]!=4278190080 as u32 || frame[4096]!=123 as u32 { renderVkClose(&renderer) return 6 }
+    affine3Identity(&model)
+    model.m23=2.0
+    used=renderVkAppendMesh(clip,0 as usize,slice(verts,3),slice(indices,3),&model,&camera)
+    model.m23=0.0
+    used=renderVkAppendMesh(clip,used as usize,slice(verts,3),slice(indices,3),&model,&camera)
+    if used!=6 as isize || !renderVkDraw(&renderer,clip,6 as usize,3 as usize,pixels) || frame[32*64+32]!=4278255360 as u32 { renderVkClose(&renderer) return 7 }
+    used=renderVkAppendRect(clip,0 as usize,64 as usize,64 as usize,8.0,8.0,16.0,16.0,0.5)
+    if used!=6 as isize || !renderVkDraw(&renderer,clip,6 as usize,6 as usize,pixels) || frame[16*64+16]!=4294901760 as u32 || frame[32*64+32]!=4278190080 as u32 { renderVkClose(&renderer) return 8 }
+    if renderVkDraw(&renderer,clip,6 as usize,1 as usize,pixels) || frame[16*64+16]!=4294901760 as u32 { renderVkClose(&renderer) return 9 }
+    if !renderVkClose(&renderer) || renderVkClose(&renderer) { return 10 }
+    return 0
+}
+print(verifyVulkan())

@@ -1,0 +1,91 @@
+module noeengine.render.vulkan
+import "surface.noqeri"
+import "camera.noqeri"
+import "../math/affine3d.noqeri"
+import "../ecs/world.noqeri"
+import "../scene/scene3d.noqeri"
+
+// All scene transforms, camera math and triangle-list assembly are Noqeri.
+// The optional SDK adapter owns the Vulkan device, buffers and pipelines.
+extern function nq_vk_open(width: usize,height: usize,maxVertices: usize,vertex: string,fragmentA: string,fragmentB: string): isize
+extern function nq_vk_draw(handle: isize,clip: *float,count: usize,split: usize,pixels: *u32,capacity: usize): isize
+extern function nq_vk_device_type(handle: isize): isize
+extern function nq_vk_close(handle: isize): isize
+record VulkanRenderer {
+    handle: isize
+    width: usize
+    height: usize
+    capacity: usize
+}
+export function renderVkOpen(renderer: *VulkanRenderer,w: usize,h: usize,capacity: usize,vertex: string,fragmentA: string,fragmentB: string): bool {
+    if renderer == null || renderer.handle != 0 as isize || w == 0 as usize || h == 0 as usize || w > 4096 as usize || h > 4096 as usize || capacity < 3 as usize || capacity > 1000000 as usize { return false }
+    let handle: isize = -1 as isize
+    unsafe { handle=nq_vk_open(w,h,capacity,vertex,fragmentA,fragmentB) }
+    if handle <= 0 as isize { return false }
+    renderer.handle=handle renderer.width=w renderer.height=h renderer.capacity=capacity
+    return true
+}
+// Vulkan device class: 1 integrated, 2 discrete, 3 virtual, 4 CPU, 0 other.
+// Negative result means unavailable; CPU device is never described as hardware.
+export function renderVkDeviceType(renderer: *VulkanRenderer): isize {
+    if renderer == null || renderer.handle <= 0 as isize { return -1 as isize }
+    unsafe { return nq_vk_device_type(renderer.handle) }
+}
+export function renderVkClose(renderer: *VulkanRenderer): bool {
+    if renderer == null || renderer.handle <= 0 as isize { return false }
+    let result: isize = -1 as isize
+    unsafe { result=nq_vk_close(renderer.handle) }
+    if result != 0 as isize { return false }
+    renderer.handle=0 as isize
+    return true
+}
+// Returns new vertex count; len(buffer)/4 is the clip-vertex capacity.
+// Invalid mesh leaves the logical count unchanged and does not write output.
+export function renderVkAppendMesh(out: []float,used: usize,vertices: []RenderVertex,indices: []u32,model: *Affine3,camera: *RenderCamera): isize {
+    if model == null || camera == null || len(out)%4 as usize != 0 as usize || used > len(out)/4 as usize || len(indices)%3 as usize != 0 as usize || len(indices)>len(out)/4 as usize-used { return -1 as isize }
+    let mv: Affine3
+    affine3Mul(&camera.view,model,&mv)
+    let c: ClipVertex
+    let i: usize=0 as usize
+    while i<len(indices) {
+        if indices[i] as usize>=len(vertices) || !renderProject(camera,&mv,&vertices[indices[i] as usize],&c) { return -1 as isize }
+        i=i+1 as usize
+    }
+    i=0 as usize
+    while i<len(indices) {
+        renderProject(camera,&mv,&vertices[indices[i] as usize],&c)
+        let at: usize=(used+i)*4 as usize
+        out[at]=c.x out[at+1 as usize]=c.y out[at+2 as usize]=c.z out[at+3 as usize]=c.w
+        i=i+1 as usize
+    }
+    return (used+len(indices)) as isize
+}
+export function renderVkAppendEntity(out: []float,used: usize,slots: []EntitySlot,nodes: []Scene3Node,id: u64,vertices: []RenderVertex,indices: []u32,camera: *RenderCamera): isize {
+    let model: Affine3
+    if !scene3World(slots,nodes,id,&model) { return -1 as isize }
+    return renderVkAppendMesh(out,used,vertices,indices,&model,camera)
+}
+// Flat-color 2D geometry via same GPU pipeline; z in [0,1].
+export function renderVkAppendRect(out: []float,used: usize,w: usize,h: usize,x: float,y: float,rw: float,rh: float,z: float): isize {
+    if w==0 as usize || h==0 as usize || len(out)%4 as usize!=0 as usize || used>len(out)/4 as usize || len(out)/4 as usize-used<6 as usize || !renderFinite(x) || !renderFinite(y) || !(rw>0.0 && rh>0.0 && renderFinite(rw) && renderFinite(rh) && z>=0.0 && z<=1.0) { return -1 as isize }
+    let x0: float=x*2.0/w as float-1.0
+    let x1: float=(x+rw)*2.0/w as float-1.0
+    let y0: float=1.0-y*2.0/h as float
+    let y1: float=1.0-(y+rh)*2.0/h as float
+    let i: usize=0 as usize
+    while i<6 as usize {
+        let at: usize=(used+i)*4 as usize
+        out[at]=x0 out[at+1 as usize]=y0
+        if i==1 as usize || i==2 as usize || i==4 as usize { out[at]=x1 }
+        if i==2 as usize || i==4 as usize || i==5 as usize { out[at+1 as usize]=y1 }
+        out[at+2 as usize]=z out[at+3 as usize]=1.0
+        i=i+1 as usize
+    }
+    return (used+6 as usize) as isize
+}
+// Two ordered material batches. Vulkan performs clipping, rasterization,
+// depth testing and fragment execution; no software substitute in this API.
+export function renderVkDraw(renderer: *VulkanRenderer,clip: []float,used: usize,split: usize,pixels: []u32): bool {
+    if renderer==null || renderer.handle<=0 as isize || used>renderer.capacity || used>len(clip)/4 as usize || len(clip)==0 as usize || used%3 as usize!=0 as usize || split>used || split%3 as usize!=0 as usize || !renderSurfaceValid(renderer.width,renderer.height,len(pixels)) { return false }
+    unsafe { return nq_vk_draw(renderer.handle,&clip[0],used,split,&pixels[0],len(pixels))==0 as isize }
+}
