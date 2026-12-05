@@ -15,6 +15,11 @@ function verifyDynamic(): int {
     let value: int = 0
     if !dynamicGet(&world,&hp,last,0,&value) || value != 2047 { dynamicClose(&world) return 4 }
     if !dynamicPut(&world,&speed,last,12.5) || dynamicQuery(&world,0 as u64,3 as u64,0 as u64) != last { dynamicClose(&world) return 5 }
+    if dynamicGroupSize(&world,1 as u64) != 2047 as isize || dynamicGroupSize(&world,3 as u64) != 1 as isize || dynamicGroupEntity(&world,3 as u64,0 as isize) != last { dynamicClose(&world) return 9 }
+    if !dynamicGet(&world,&hp,last,0,&value) || value != 2047 { dynamicClose(&world) return 10 }
+    if !dynamicPut(&world,&hp,last,777) || !dynamicGet(&world,&hp,last,0,&value) || value != 777 { dynamicClose(&world) return 11 }
+    if !dynamicRemove(&world,&speed,last,0.0) || dynamicGroupSize(&world,3 as u64) != 0 as isize || dynamicGroupSize(&world,1 as u64) != 2048 as isize { dynamicClose(&world) return 12 }
+    if !dynamicGet(&world,&hp,last,0,&value) || value != 777 { dynamicClose(&world) return 13 }
     if !dynamicDestroy(&world,last) || dynamicAlive(&world,last) || dynamicGet(&world,&hp,last,0,&value) { dynamicClose(&world) return 6 }
     if world.live != 2047 as usize || dynamicSpawn(&world) <= last { dynamicClose(&world) return 7 }
     if !dynamicClose(&world) { return 8 }

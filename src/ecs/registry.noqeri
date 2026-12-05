@@ -1,21 +1,34 @@
 module noeengine.ecs.registry
 import "world.noqeri"
-// Hosted SDK map ABI. Unique monotonic entity IDs; zero means invalid.
-// One world owns all component maps and the entity mask map. No copied worlds.
+
+// SDK-owned contiguous columns. Entity map indexes masks; each archetype
+// owns a dense ID list and one dense component list per bit. All operations
+// are single-threaded. No aliases into reallocatable SDK storage are exposed.
 extern function nq_value_map_new_copy(keyWidth: usize,keyAlignment: usize,valueWidth: usize,valueAlignment: usize): isize
 extern function nq_value_map_put(handle: isize,key: *u8,value: *u8): isize
 extern function nq_value_map_get(handle: isize,key: *u8,value: *u8): isize
 extern function nq_value_map_remove(handle: isize,key: *u8): isize
 extern function nq_value_map_close(handle: isize): isize
+extern function nq_value_list_new_copy(width: usize,alignment: usize): isize
+extern function nq_value_list_append(handle: isize,value: *u8): isize
+extern function nq_value_list_get(handle: isize,index: isize,out: *u8): isize
+extern function nq_value_list_remove(handle: isize,index: isize): isize
+extern function nq_value_list_size(handle: isize): isize
+extern function nq_value_list_close(handle: isize): isize
 
 record RegisteredComponent {
-    handle: isize
     width: usize
     alignment: usize
     schema: u64
 }
+record DenseGroup {
+    ids: isize
+    columns: [isize; 64]
+}
 record DynamicWorld {
     entities: isize
+    groups: isize
+    masks: isize
     nextId: u64
     live: usize
     count: usize
@@ -31,6 +44,16 @@ function registryMap(width: usize,alignment: usize): isize {
     let key: u64 = 0 as u64
     unsafe { return nq_value_map_new_copy(sizeOf(key),alignOf(key),width,alignment) }
 }
+function registryBit(index: usize): u64 {
+    if index >= 64 as usize { return 0 as u64 }
+    let bit: u64 = 1 as u64
+    let i: usize = 0 as usize
+    while i < index { bit = bit*2 as u64 i = i+1 as usize }
+    return bit
+}
+function registryHas(mask: u64,index: usize): bool {
+    return mask/registryBit(index)%2 as u64 == 1 as u64
+}
 function registryMaskGet(world: *DynamicWorld,id: u64,out: *u64): bool {
     if world == null || world.entities <= 0 as isize || world.failed || id == 0 as u64 { return false }
     let key: u64 = id
@@ -41,19 +64,151 @@ function registryMaskPut(world: *DynamicWorld,id: u64,mask: u64): bool {
     let value: u64 = mask
     unsafe { return nq_value_map_put(world.entities,(&key) as *u8,(&value) as *u8) == 0 as isize }
 }
-function registryBit(index: usize): u64 {
-    let bit: u64 = 1 as u64
+function denseRead(world: *DynamicWorld,mask: u64,out: *DenseGroup): isize {
+    let key: u64 = mask
+    unsafe { return nq_value_map_get(world.groups,(&key) as *u8,out as *u8) }
+}
+function denseWrite(world: *DynamicWorld,mask: u64,g: *DenseGroup): bool {
+    let key: u64 = mask
+    unsafe { return nq_value_map_put(world.groups,(&key) as *u8,g as *u8) == 0 as isize }
+}
+function denseCloseGroup(g: *DenseGroup): bool {
+    let ok: bool = true
     let i: usize = 0 as usize
-    if index >= 64 as usize { return 0 as u64 }
-    while i < index { bit = bit*2 as u64 i = i+1 as usize }
-    return bit
+    while i < 64 as usize {
+        if g.columns[i] > 0 as isize {
+            let status: isize = -1 as isize
+            unsafe { status = nq_value_list_close(g.columns[i]) }
+            if status != 0 as isize { ok = false }
+            g.columns[i] = 0 as isize
+        }
+        i = i+1 as usize
+    }
+    if g.ids > 0 as isize {
+        let status: isize = -1 as isize
+        unsafe { status = nq_value_list_close(g.ids) }
+        if status != 0 as isize { ok = false }
+        g.ids = 0 as isize
+    }
+    return ok
+}
+function denseEnsure(world: *DynamicWorld,mask: u64,out: *DenseGroup): bool {
+    let status: isize = denseRead(world,mask,out)
+    if status == 0 as isize { return true }
+    if status != -4 as isize { return false }
+    let i: usize = 0 as usize
+    while i < 64 as usize { out.columns[i] = 0 as isize i = i+1 as usize }
+    let sample: u64 = 0 as u64
+    unsafe { out.ids = nq_value_list_new_copy(sizeOf(sample),alignOf(sample)) }
+    if out.ids <= 0 as isize { return false }
+    i = 0 as usize
+    while i < world.count {
+        if registryHas(mask,i) {
+            unsafe { out.columns[i] = nq_value_list_new_copy(world.components[i].width,world.components[i].alignment) }
+            if out.columns[i] <= 0 as isize { denseCloseGroup(out) return false }
+        }
+        i = i+1 as usize
+    }
+    let key: u64 = mask
+    unsafe { status = nq_value_list_append(world.masks,(&key) as *u8) }
+    if status != 0 as isize { denseCloseGroup(out) return false }
+    if !denseWrite(world,mask,out) {
+        let n: isize = -1 as isize
+        unsafe { n = nq_value_list_size(world.masks) }
+        unsafe { status = nq_value_list_remove(world.masks,n-1 as isize) }
+        if status != 0 as isize { world.failed = true }
+        denseCloseGroup(out)
+        return false
+    }
+    return true
+}
+function denseSize(g: *DenseGroup): isize {
+    unsafe { return nq_value_list_size(g.ids) }
+}
+function denseRow(g: *DenseGroup,id: u64): isize {
+    let n: isize = denseSize(g)
+    let i: isize = 0 as isize
+    while i < n {
+        let value: u64 = 0 as u64
+        let status: isize = -1 as isize
+        unsafe { status = nq_value_list_get(g.ids,i,(&value) as *u8) }
+        if status != 0 as isize { return -1 as isize }
+        if value == id { return i }
+        i = i+1 as isize
+    }
+    return -1 as isize
+}
+// Copy lists support non-allocating remove. A failure indicates corrupt
+// handles/lengths; poison world instead of continuing with divergent columns.
+function denseErase(world: *DynamicWorld,g: *DenseGroup,mask: u64,row: isize): bool {
+    let status: isize = -1 as isize
+    let i: usize = 0 as usize
+    while i < world.count {
+        if registryHas(mask,i) {
+            unsafe { status = nq_value_list_remove(g.columns[i],row) }
+            if status != 0 as isize { world.failed = true return false }
+        }
+        i = i+1 as usize
+    }
+    unsafe { status = nq_value_list_remove(g.ids,row) }
+    if status != 0 as isize { world.failed = true return false }
+    return true
+}
+function denseRollback(world: *DynamicWorld,g: *DenseGroup,mask: u64,until: usize,row: isize): void {
+    let i: usize = 0 as usize
+    while i < until {
+        if registryHas(mask,i) {
+            let status: isize = -1 as isize
+            unsafe { status = nq_value_list_remove(g.columns[i],row) }
+            if status != 0 as isize { world.failed = true }
+        }
+        i = i+1 as usize
+    }
+}
+// All destination columns append first; publish new mask only after complete
+// row construction. Original row survives any allocation failure.
+function denseMigrate(world: *DynamicWorld,id: u64,oldMask: u64,newMask: u64,changed: usize,data: *u8): bool {
+    let old: DenseGroup
+    let next: DenseGroup
+    if denseRead(world,oldMask,&old) != 0 as isize || !denseEnsure(world,newMask,&next) { return false }
+    let row: isize = denseRow(&old,id)
+    let dest: isize = denseSize(&next)
+    if row < 0 as isize || dest < 0 as isize { world.failed = true return false }
+    let scratch: [u8; 65536]
+    let i: usize = 0 as usize
+    let status: isize = 0 as isize
+    while i < world.count {
+        if registryHas(newMask,i) {
+            if i == changed && data != null {
+                unsafe { status = nq_value_list_append(next.columns[i],data) }
+            } else {
+                unsafe { status = nq_value_list_get(old.columns[i],row,&scratch[0]) }
+                if status == 0 as isize { unsafe { status = nq_value_list_append(next.columns[i],&scratch[0]) } }
+            }
+            if status != 0 as isize { denseRollback(world,&next,newMask,i,dest) return false }
+        }
+        i = i+1 as usize
+    }
+    let key: u64 = id
+    unsafe { status = nq_value_list_append(next.ids,(&key) as *u8) }
+    if status != 0 as isize { denseRollback(world,&next,newMask,world.count,dest) return false }
+    if !registryMaskPut(world,id,newMask) { denseErase(world,&next,newMask,dest) return false }
+    return denseErase(world,&old,oldMask,row)
 }
 export function dynamicOpen(world: *DynamicWorld): bool {
     if world == null || world.entities != 0 as isize { return false }
     let sample: u64 = 0 as u64
+    let group: DenseGroup
     let h: isize = registryMap(sizeOf(sample),alignOf(sample))
     if h <= 0 as isize { return false }
+    let gh: isize = registryMap(sizeOf(group),alignOf(group))
+    if gh <= 0 as isize { unsafe { nq_value_map_close(h) } return false }
+    let masks: isize = -1 as isize
+    unsafe { masks = nq_value_list_new_copy(sizeOf(sample),alignOf(sample)) }
+    if masks <= 0 as isize { unsafe { nq_value_map_close(h) nq_value_map_close(gh) } return false }
     world.entities = h
+    world.groups = gh
+    world.masks = masks
     world.nextId = 1 as u64
     world.live = 0 as usize
     world.count = 0 as usize
@@ -62,8 +217,14 @@ export function dynamicOpen(world: *DynamicWorld): bool {
 }
 export function dynamicSpawn(world: *DynamicWorld): u64 {
     if world == null || world.entities <= 0 as isize || world.failed || world.nextId >= 9223372036854775807 as u64 { return 0 as u64 }
+    let g: DenseGroup
+    if !denseEnsure(world,0 as u64,&g) { return 0 as u64 }
     let id: u64 = world.nextId
-    if !registryMaskPut(world,id,0 as u64) { return 0 as u64 }
+    let row: isize = denseSize(&g)
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_list_append(g.ids,(&id) as *u8) }
+    if status != 0 as isize { return 0 as u64 }
+    if !registryMaskPut(world,id,0 as u64) { denseErase(world,&g,0 as u64,row) return 0 as u64 }
     world.nextId = id+1 as u64
     world.live = world.live+1 as usize
     return id
@@ -72,19 +233,14 @@ export function dynamicAlive(world: *DynamicWorld,id: u64): bool {
     let mask: u64 = 0 as u64
     return registryMaskGet(world,id,&mask)
 }
-// Explicit schema identifiers are unique within a world, and must be stable
-// for each concrete T. Only pointer-free Copy data is allowed by contract.
 export function dynamicRegister<T: Copy>(world: *DynamicWorld,schema: u64,sample: T,out: *ComponentKey<T>): bool {
     if world == null || out == null || world.failed || world.entities <= 0 as isize || schema == 0 as u64 || world.count >= 64 as usize { return false }
+    if sizeOf(sample) == 0 as usize || sizeOf(sample) > 65536 as usize || alignOf(sample) > 4096 as usize { return false }
     let i: usize = 0 as usize
     while i < world.count {
         if world.components[i].schema == schema { return false }
         i = i+1 as usize
     }
-    let h: isize = registryMap(sizeOf(sample),alignOf(sample))
-    if h <= 0 as isize { return false }
-    i = world.count
-    world.components[i].handle = h
     world.components[i].width = sizeOf(sample)
     world.components[i].alignment = alignOf(sample)
     world.components[i].schema = schema
@@ -98,30 +254,56 @@ function dynamicKeyValid<T>(world: *DynamicWorld,key: *ComponentKey<T>,sample: T
     if world == null || key == null || world.failed || world.entities <= 0 as isize || key.world != world.entities || key.index >= world.count { return false }
     return world.components[key.index].schema == key.schema && world.components[key.index].width == sizeOf(sample) && world.components[key.index].alignment == alignOf(sample)
 }
+// SDK has no list-set ABI. Replace an existing column transactionally by
+// constructing a new contiguous column; this is O(rows), not a fast update.
+function denseReplace(world: *DynamicWorld,mask: u64,g: *DenseGroup,index: usize,row: isize,data: *u8): bool {
+    let old: isize = g.columns[index]
+    let replacement: isize = -1 as isize
+    unsafe { replacement = nq_value_list_new_copy(world.components[index].width,world.components[index].alignment) }
+    if replacement <= 0 as isize { return false }
+    let scratch: [u8; 65536]
+    let n: isize = denseSize(g)
+    let i: isize = 0 as isize
+    let status: isize = 0 as isize
+    while i < n {
+        if i == row { unsafe { status = nq_value_list_append(replacement,data) } }
+        else {
+            unsafe { status = nq_value_list_get(old,i,&scratch[0]) }
+            if status == 0 as isize { unsafe { status = nq_value_list_append(replacement,&scratch[0]) } }
+        }
+        if status != 0 as isize { unsafe { nq_value_list_close(replacement) } return false }
+        i = i+1 as isize
+    }
+    g.columns[index] = replacement
+    if !denseWrite(world,mask,g) { unsafe { nq_value_list_close(replacement) } return false }
+    unsafe { status = nq_value_list_close(old) }
+    if status != 0 as isize { world.failed = true return false }
+    return true
+}
 export function dynamicPut<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,id: u64,value: T): bool {
     if !dynamicKeyValid(world,key,value) { return false }
     let mask: u64 = 0 as u64
     if !registryMaskGet(world,id,&mask) { return false }
-    let bit: u64 = registryBit(key.index)
-    let entity: u64 = id
-    let h: isize = world.components[key.index].handle
-    let status: isize = -1 as isize
-    unsafe { status = nq_value_map_put(h,(&entity) as *u8,(&value) as *u8) }
-    if status != 0 as isize { return false }
-    if ecsMaskAnd(mask,bit) == bit { return true }
-    if registryMaskPut(world,id,mask+bit) { return true }
-    unsafe { status = nq_value_map_remove(h,(&entity) as *u8) }
-    if status != 0 as isize { world.failed = true }
-    return false
+    if !registryHas(mask,key.index) {
+        unsafe { return denseMigrate(world,id,mask,mask+registryBit(key.index),key.index,(&value) as *u8) }
+    }
+    let g: DenseGroup
+    if denseRead(world,mask,&g) != 0 as isize { return false }
+    let row: isize = denseRow(&g,id)
+    if row < 0 as isize { world.failed = true return false }
+    unsafe { return denseReplace(world,mask,&g,key.index,row,(&value) as *u8) }
 }
 export function dynamicGet<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,id: u64,fallback: T,out: *T): bool {
     if out == null || !dynamicKeyValid(world,key,fallback) { return false }
     let mask: u64 = 0 as u64
-    if !registryMaskGet(world,id,&mask) || ecsMaskAnd(mask,registryBit(key.index)) == 0 as u64 { return false }
-    let entity: u64 = id
+    if !registryMaskGet(world,id,&mask) || !registryHas(mask,key.index) { return false }
+    let g: DenseGroup
+    if denseRead(world,mask,&g) != 0 as isize { return false }
+    let row: isize = denseRow(&g,id)
+    if row < 0 as isize { world.failed = true return false }
     let value: T = fallback
     let status: isize = -1 as isize
-    unsafe { status = nq_value_map_get(world.components[key.index].handle,(&entity) as *u8,(&value) as *u8) }
+    unsafe { status = nq_value_list_get(g.columns[key.index],row,(&value) as *u8) }
     if status != 0 as isize { return false }
     *out = value
     return true
@@ -129,34 +311,41 @@ export function dynamicGet<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,i
 export function dynamicRemove<T: Copy>(world: *DynamicWorld,key: *ComponentKey<T>,id: u64,sample: T): bool {
     if !dynamicKeyValid(world,key,sample) { return false }
     let mask: u64 = 0 as u64
-    let bit: u64 = registryBit(key.index)
-    if !registryMaskGet(world,id,&mask) || ecsMaskAnd(mask,bit) == 0 as u64 { return false }
-    if !registryMaskPut(world,id,mask-bit) { return false }
-    let entity: u64 = id
-    let status: isize = -1 as isize
-    unsafe { status = nq_value_map_remove(world.components[key.index].handle,(&entity) as *u8) }
-    if status != 0 as isize { world.failed = true return false }
-    return true
+    if !registryMaskGet(world,id,&mask) || !registryHas(mask,key.index) { return false }
+    return denseMigrate(world,id,mask,mask-registryBit(key.index),64 as usize,null)
 }
 export function dynamicDestroy(world: *DynamicWorld,id: u64): bool {
     let mask: u64 = 0 as u64
     if !registryMaskGet(world,id,&mask) { return false }
+    let g: DenseGroup
+    if denseRead(world,mask,&g) != 0 as isize { return false }
+    let row: isize = denseRow(&g,id)
+    if row < 0 as isize { world.failed = true return false }
     let key: u64 = id
     let status: isize = -1 as isize
     unsafe { status = nq_value_map_remove(world.entities,(&key) as *u8) }
     if status != 0 as isize { return false }
-    let i: usize = 0 as usize
-    while i < world.count {
-        if ecsMaskAnd(mask,registryBit(i)) != 0 as u64 {
-            unsafe { status = nq_value_map_remove(world.components[i].handle,(&key) as *u8) }
-            if status != 0 as isize { world.failed = true }
-        }
-        i = i+1 as usize
-    }
     world.live = world.live-1 as usize
-    return !world.failed
+    return denseErase(world,&g,mask,row)
 }
-// Monotonic iteration; no structural mutations during query.
+export function dynamicGroupSize(world: *DynamicWorld,mask: u64): isize {
+    if world == null || world.entities <= 0 as isize || world.failed { return -1 as isize }
+    let g: DenseGroup
+    let status: isize = denseRead(world,mask,&g)
+    if status == -4 as isize { return 0 as isize }
+    if status != 0 as isize { return -1 as isize }
+    return denseSize(&g)
+}
+export function dynamicGroupEntity(world: *DynamicWorld,mask: u64,row: isize): u64 {
+    if world == null || world.entities <= 0 as isize || world.failed { return 0 as u64 }
+    let g: DenseGroup
+    if denseRead(world,mask,&g) != 0 as isize { return 0 as u64 }
+    let id: u64 = 0 as u64
+    let status: isize = -1 as isize
+    unsafe { status = nq_value_list_get(g.ids,row,(&id) as *u8) }
+    if status != 0 as isize { return 0 as u64 }
+    return id
+}
 export function dynamicQuery(world: *DynamicWorld,after: u64,required: u64,excluded: u64): u64 {
     if world == null || world.failed || world.entities <= 0 as isize || after >= world.nextId { return 0 as u64 }
     let id: u64 = after+1 as u64
@@ -170,17 +359,28 @@ export function dynamicQuery(world: *DynamicWorld,after: u64,required: u64,exclu
 export function dynamicClose(world: *DynamicWorld): bool {
     if world == null || world.entities <= 0 as isize { return false }
     let ok: bool = true
-    let i: usize = 0 as usize
-    while i < world.count {
+    let n: isize = -1 as isize
+    unsafe { n = nq_value_list_size(world.masks) }
+    if n < 0 as isize { ok = false }
+    let i: isize = 0 as isize
+    while i < n {
+        let mask: u64 = 0 as u64
+        let g: DenseGroup
         let status: isize = -1 as isize
-        unsafe { status = nq_value_map_close(world.components[i].handle) }
-        if status != 0 as isize { ok = false }
-        world.components[i].handle = 0 as isize
-        i = i+1 as usize
+        unsafe { status = nq_value_list_get(world.masks,i,(&mask) as *u8) }
+        if status != 0 as isize || denseRead(world,mask,&g) != 0 as isize { ok = false }
+        else if !denseCloseGroup(&g) { ok = false }
+        i = i+1 as isize
     }
     let status: isize = -1 as isize
+    unsafe { status = nq_value_list_close(world.masks) }
+    if status != 0 as isize { ok = false }
+    unsafe { status = nq_value_map_close(world.groups) }
+    if status != 0 as isize { ok = false }
     unsafe { status = nq_value_map_close(world.entities) }
     world.entities = 0 as isize
+    world.groups = 0 as isize
+    world.masks = 0 as isize
     world.count = 0 as usize
     world.live = 0 as usize
     return ok && status == 0 as isize
